@@ -1,6 +1,6 @@
 # Privacy Policy for Sieve
 
-**Last updated: October 31, 2026**
+**Last updated: November 8, 2026**
 
 ## The short version
 
@@ -269,5 +269,5 @@ If this policy changes, the updated version will be posted here with a new
 
 ## Contact
 
-Questions about privacy? Email **support@monolab.dev** or open an issue at
+Questions about privacy? Email **sieve@monolab.dev** or open an issue at
 <https://github.com/codepurse/Sieve/issues>.
