@@ -3843,20 +3843,11 @@ async function setupDashboard() {
 // Warden — the pine band at the top of the Overview (markup in options.html).
 // ===========================================================================
 
-// The dial illustrates a cool-down; it is not counting anything real. As in the
-// design, it opens at 23:59:41 and runs down while the Overview is on screen.
-// With reduced motion asked for, it stays still.
-const WARDEN_START_SECONDS = 23 * 3600 + 59 * 60 + 41;
-const WARDEN_ARC_LENGTH = 289.03; // the arc's circumference, 2π × 46
-
 function setupWarden(store) {
-  const warden = document.getElementById("warden");
   const band = document.getElementById("warden-band");
   const folded = document.getElementById("warden-folded");
   const hideBtn = document.getElementById("warden-hide");
-  if (!warden || !band || !folded || !hideBtn) return;
-  const clocks = warden.querySelectorAll("[data-warden-clock]");
-  const arc = warden.querySelector(".warden-arc");
+  if (!band || !folded || !hideBtn) return;
 
   // The × folds the band to its one-line bar rather than removing it, and the
   // bar's "Show" opens it again. Either way the choice is kept for next time.
@@ -3875,23 +3866,6 @@ function setupWarden(store) {
     chrome.storage.local.set({ wardenFolded: false });
   });
   setFolded(!!store.wardenFolded);
-
-  const started = Date.now();
-  const two = (n) => String(n).padStart(2, "0");
-  function tick() {
-    const left = Math.max(0, WARDEN_START_SECONDS - Math.floor((Date.now() - started) / 1000));
-    const text = `${two(Math.floor(left / 3600))}:${two(Math.floor(left / 60) % 60)}:${two(left % 60)}`;
-    for (const clock of clocks) clock.textContent = text;
-    // The brass arc fills once a minute, as the seconds run down.
-    if (arc) arc.setAttribute("stroke-dashoffset", (WARDEN_ARC_LENGTH * (1 - (left % 60) / 60)).toFixed(2));
-  }
-  const still = window.matchMedia("(prefers-reduced-motion: reduce)");
-  setInterval(() => {
-    // Nothing to redraw while the Overview is not the section on screen
-    // (offsetParent is null under a hidden section) or the tab is in the back.
-    if (still.matches || document.hidden || !warden.offsetParent) return;
-    tick();
-  }, 1000);
 }
 
 // ===========================================================================

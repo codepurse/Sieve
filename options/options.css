@@ -2057,8 +2057,8 @@ html.preload .loading-veil {
 
 /* A note about the maker's other product, so it is set apart from Sieve's own
    paper and ink on purpose: its own pine band and brass signal, in Sieve's
-   type. The pine is Warden's colour, not Sieve's "on" green. Design "B compact
-   · Dial on pine" from the Warden banner canvas. */
+   type. The pine is Warden's colour, not Sieve's "on" green. Design "Beta 2 ·
+   Seven layers" from the Warden banner canvas. */
 .warden {
   --band: #0d3b31;
   --on-band: #fbf9f4;
@@ -2093,8 +2093,8 @@ html.preload .loading-veil {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 36px;
-  padding: 24px 28px;
+  gap: 44px;
+  padding: 32px 36px;
   color: var(--on-band);
   background: var(--band);
   border-radius: var(--r-1);
@@ -2127,12 +2127,12 @@ html.preload .loading-veil {
 }
 
 .warden-title {
-  margin-top: 10px;
+  margin-top: 12px;
   font-family: var(--font-serif);
-  font-size: 26px;
+  font-size: 32px;
   font-weight: 400;
-  line-height: 1.18;
-  letter-spacing: -0.015em;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
   color: var(--on-band);
   text-wrap: balance;
 }
@@ -2143,7 +2143,7 @@ html.preload .loading-veil {
 
 .warden-text {
   max-width: 34rem;
-  margin-top: 8px;
+  margin-top: 10px;
   font-size: 14px;
   line-height: 1.55;
   color: var(--on-band-2);
@@ -2154,12 +2154,13 @@ html.preload .loading-veil {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 18px;
-  margin-top: 16px;
+  margin-top: 20px;
 }
 
 .warden-cta {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
   height: 36px;
   padding: 0 16px;
   font-size: 14px;
@@ -2205,13 +2206,40 @@ html.preload .loading-veil {
   outline-offset: 3px;
 }
 
-.warden-dial {
+/* The seven plates: an illustration, so it is hidden from screen readers in
+   the markup, and the first thing to go when the column narrows. */
+.warden-figure {
   flex: none;
+  margin: 0;
+  padding-right: 8px;
 }
 
-/* Christmas: the dial wears a Santa hat on its ring (options.html), drawn
-   inside the dial so it scales with it, only while it's Christmas. Its
-   colours live in its SVG; the bobble swings unless motion is reduced. */
+.warden-layers {
+  display: block;
+  width: 300px;
+  height: auto;
+}
+
+.warden-layer-num {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  fill: var(--on-band-2);
+}
+
+.warden-figure-caption {
+  margin-top: 10px;
+  padding-left: 20px; /* under the plates, clear of the numbers */
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--on-band-2);
+}
+
+/* Christmas: the top layer wears a Santa hat (options.html), drawn inside the
+   plates' SVG so it scales with them, only while it's Christmas. Its colours
+   live in its SVG; the bobble swings unless motion is reduced. */
 .xmas-hat {
   display: none;
 }
@@ -2220,11 +2248,11 @@ html.preload .loading-veil {
   display: inline;
 }
 
-.is-christmas .warden-dial {
-  overflow: visible;
+.is-christmas .warden-layers {
+  overflow: visible; /* the hat's crown rises above the top layer */
 }
 
-.xmas-hat-dial {
+.xmas-hat-layers {
   filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.4));
 }
 
@@ -2247,20 +2275,6 @@ html.preload .loading-veil {
   .xmas-hat-pom {
     animation: none;
   }
-}
-
-.warden-clock {
-  font-family: var(--font-mono);
-  font-size: 15px;
-  fill: var(--on-band);
-}
-
-.warden-clock-label {
-  font-family: var(--font-mono);
-  font-size: 7px;
-  font-weight: 500;
-  letter-spacing: 0.15em;
-  fill: var(--on-band-2);
 }
 
 .warden-hide {
@@ -2306,10 +2320,13 @@ html.preload .loading-veil {
   letter-spacing: -0.01em;
 }
 
-.warden-folded-clock {
+.warden-folded-line {
   flex: 1;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
   color: var(--on-band-2);
 }
 
@@ -2321,18 +2338,40 @@ html.preload .loading-veil {
   color: var(--band-signal);
 }
 
-/* Narrow: the words need the width more than the dial does. */
+/* Narrower: the words need the width more than the plates do, so the plates
+   shrink first, then go. */
+@container (max-width: 860px) {
+  .warden-band {
+    gap: 32px;
+  }
+
+  .warden-layers {
+    width: 220px;
+  }
+
+  /* At this size the numbers would be 6px: the plates say it alone. */
+  .warden-layer-num {
+    display: none;
+  }
+
+  .warden-figure-caption {
+    padding-left: 15px; /* 20 of the 300-wide drawing, scaled */
+  }
+}
+
+@container (max-width: 720px) {
+  .warden-figure {
+    display: none;
+  }
+}
+
 @container (max-width: 600px) {
   .warden-band {
     padding: 22px 20px;
   }
 
-  .warden-dial {
-    display: none;
-  }
-
   .warden-title {
-    font-size: 23px;
+    font-size: 26px;
   }
 }
 

@@ -174,14 +174,14 @@ test("the urge screen keeps the blocked page to itself", () => {
 test("Warden's Santa hat shows only at Christmas, and keeps still for reduced motion", () => {
   const html = read("options/options.html");
   const hats = html.match(/class="xmas-hat [^"]*"/g) || [];
-  assert.deepEqual(hats, ['class="xmas-hat xmas-hat-dial"'], "one, on the dial");
-  const dial = html.slice(html.indexOf('<svg class="warden-dial"'), html.indexOf("</svg>", html.indexOf('<svg class="warden-dial"')));
-  assert.match(dial, /class="xmas-hat xmas-hat-dial"/, "drawn inside the dial, so it scales with it");
+  assert.deepEqual(hats, ['class="xmas-hat xmas-hat-layers"'], "one, on the seven layers");
+  const layers = html.slice(html.indexOf('<svg class="warden-layers"'), html.indexOf("</svg>", html.indexOf('<svg class="warden-layers"')));
+  assert.match(layers, /class="xmas-hat xmas-hat-layers"/, "drawn inside the layers' SVG, so it scales with them");
   const css = read("options/options.css");
   assert.match(css, /\.xmas-hat \{\s*display: none;\s*\}/, "hidden unless it is Christmas");
   assert.match(css, /\.is-christmas \.xmas-hat \{\s*display: inline;/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.xmas-hat-pom \{\s*animation: none;/);
   const hatCss = css.slice(css.indexOf(".xmas-hat {"), css.indexOf("@keyframes xmas-hat-sway"));
   assert.ok(!/#[0-9a-f]{3,6}\b/i.test(hatCss), "the hat’s colours live in its SVG, not in page CSS");
-  assert.ok(!/circles:/.test(read("common/christmas.js")), "the dial wears the hat, so no snow cap is drawn over it");
+  assert.ok(!/circles:/.test(read("common/christmas.js")), "the top layer wears the hat, so no snow cap is drawn over it");
 });

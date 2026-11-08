@@ -190,7 +190,7 @@
         lines: ".sidebar, .group, .group-body > .field, .switch-row",
         boxes: ".slider, .btn, .theme-preview, .warden-folded",
         // The Warden band and the Supporter plate: deep snow on top, folded
-        // over the edge, icicles under it. Warden's dial wears a Santa hat
+        // over the edge, icicles under it. Warden's top layer wears a Santa hat
         // (options.html), not snow.
         roofs: "#warden-band, .nav-plate",
         festoon: {

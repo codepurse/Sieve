@@ -140,50 +140,77 @@
 
           <!-- Warden — a note about the maker's other product, set as its own
                pine band so it reads as a separate thing, not a Sieve setting.
-               Design "B compact · Dial on pine" from the Warden banner canvas.
-               The × folds it to a one-line bar rather than removing it, and
-               the choice is remembered (options.js → setupWarden()). The dial
-               is an illustration of a cool-down, not a real timer. -->
+               Design "Beta 2 · Seven layers" from the Warden banner canvas:
+               the beta is open to everyone, so it says so and links straight
+               to the download. The × folds it to a one-line bar rather than
+               removing it, and the choice is remembered (options.js →
+               setupWarden()). The plates are an illustration of Warden's seven
+               layers — holes that never line up all the way down — not data. -->
           <section class="warden" id="warden" aria-labelledby="warden-title">
             <div class="warden-band" id="warden-band">
               <div class="warden-copy">
-                <p class="warden-kicker">Warden <span class="warden-beta">beta</span> <span aria-hidden="true" class="warden-dot">&middot;</span> from the maker of BlockNSFW</p>
-                <h2 class="warden-title" id="warden-title">In a weak moment, Warden <em>makes you wait.</em></h2>
-                <p class="warden-text">Anything that loosens protection waits out a cool-down first, across every browser and every app on your Windows PC.</p>
+                <p class="warden-kicker">Warden <span class="warden-beta">open beta</span> <span aria-hidden="true" class="warden-dot">&middot;</span> Windows 10 and 11</p>
+                <h2 class="warden-title" id="warden-title">Nothing gets through <em>all seven.</em></h2>
+                <p class="warden-text">Sieve covers this browser. Warden covers the whole PC in seven layers, each one solid where the layer above it leaks, so every browser and every app sits behind them. The beta is open to everyone.</p>
                 <div class="warden-actions">
-                  <a class="warden-cta" href="https://monolab.dev/warden#beta" target="_blank" rel="noopener noreferrer">Join the beta</a>
-                  <a class="warden-more" href="https://monolab.dev/warden" target="_blank" rel="noopener noreferrer">Learn more<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 11.5l7-7M6 4.5h5.5V10" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-                  <span class="warden-note">The cool-down is a pro feature &middot; not on sale yet</span>
+                  <a class="warden-cta" href="https://monolab.dev/warden/download" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Download Warden</a>
+                  <a class="warden-more" href="https://monolab.dev/warden" target="_blank" rel="noopener noreferrer">See the seven layers<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 11.5l7-7M6 4.5h5.5V10" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                  <span class="warden-note">Free edition &middot; no invite</span>
                 </div>
               </div>
-              <svg class="warden-dial" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="A cool-down counting down">
-                <circle cx="64" cy="64" r="58.25" fill="none" stroke="var(--band-rule)" stroke-width="3.5" stroke-dasharray="1 5.1" stroke-dashoffset="0.5" transform="rotate(-90 64 64)"/>
-                <circle cx="64" cy="64" r="56.5" fill="none" stroke="var(--on-band-2)" stroke-width="6" stroke-dasharray="1.25 28.33" stroke-dashoffset="0.6" transform="rotate(-90 64 64)"/>
-                <circle cx="64" cy="64" r="46" fill="none" stroke="var(--band-rule)" stroke-width="1.5"/>
-                <circle class="warden-arc" cx="64" cy="64" r="46" fill="none" stroke="var(--band-signal)" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="289.03" stroke-dashoffset="91.53" transform="rotate(-90 64 64)"/>
-                <text class="warden-clock" x="64" y="67" text-anchor="middle" data-warden-clock>23:59:41</text>
-                <text class="warden-clock-label" x="64" y="82" text-anchor="middle">COOL-DOWN</text>
-                <!-- Christmas: a Santa hat worn on the ring, at an angle, as on
-                     BlockNSFW's Warden dial. -->
-                <g class="xmas-hat xmas-hat-dial" transform="translate(70 12.5) rotate(16) translate(-48 -34.3) scale(0.6857)">
-                  <defs>
-                    <linearGradient id="xmas-hat-red" x1="0.1" y1="0.1" x2="0.9" y2="0.9"><stop offset="0" stop-color="#e5523d" /><stop offset="0.55" stop-color="#c4352a" /><stop offset="1" stop-color="#8f2219" /></linearGradient>
-                    <radialGradient id="xmas-hat-fur" cx="0.4" cy="0.3" r="0.8"><stop offset="0" stop-color="#ffffff" /><stop offset="0.7" stop-color="#eef2f3" /><stop offset="1" stop-color="#c9d4da" /></radialGradient>
-                  </defs>
-                  <path d="M20 70 C24 44 46 18 80 16 C102 15 118 28 122 48 C115 43 106 41 98 43 C92 52 90 61 90 70 Z" fill="url(#xmas-hat-red)" />
-                  <path d="M98 43 C106 41 115 43 122 48 C113 46.5 105 47 99 50 Z" fill="#3c0806" fill-opacity="0.35" />
-                  <path d="M31 63 C35 46 50 29 69 23" fill="none" stroke="#ffffff" stroke-opacity="0.32" stroke-width="2.4" stroke-linecap="round" />
-                  <g class="xmas-hat-pom" fill="url(#xmas-hat-fur)"><circle cx="122" cy="54" r="9.5" /><circle cx="115.5" cy="50" r="3.6" /><circle cx="128.5" cy="50.5" r="3.6" /><circle cx="122" cy="45.5" r="3.6" /><circle cx="116.5" cy="59.5" r="3.4" /><circle cx="127.5" cy="60" r="3.4" /></g>
-                  <g fill="url(#xmas-hat-fur)"><path d="M10 66 Q55 57 100 66 Q103 73 100 80 Q55 72 10 80 Q7 73 10 66 Z" /><circle cx="14" cy="65" r="3.6" /><circle cx="26" cy="63" r="3.6" /><circle cx="38" cy="61.7" r="3.6" /><circle cx="50" cy="61.2" r="3.6" /><circle cx="62" cy="61.2" r="3.6" /><circle cx="74" cy="61.9" r="3.6" /><circle cx="86" cy="63.2" r="3.6" /><circle cx="98" cy="65.2" r="3.6" /><circle cx="14" cy="79.6" r="3.4" /><circle cx="26" cy="78" r="3.4" /><circle cx="38" cy="77" r="3.4" /><circle cx="50" cy="76.5" r="3.4" /><circle cx="62" cy="76.5" r="3.4" /><circle cx="74" cy="77.1" r="3.4" /><circle cx="86" cy="78.3" r="3.4" /><circle cx="98" cy="80" r="3.4" /></g>
-                </g>
-              </svg>
+              <!-- Seven plates, holes cut at different places in each; four
+                   brass dots fall through what holes they find and come to rest
+                   on layers 1, 2, 4 and 7. No column is open all seven deep. -->
+              <figure class="warden-figure" aria-hidden="true">
+                <svg class="warden-layers" viewBox="0 0 300 180" width="300" height="180">
+                  <g fill="none" stroke="var(--on-band-2)" stroke-width="2">
+                    <path d="M20 24H38M50 24H114M126 24H190M202 24H266M278 24H288"/>
+                    <path d="M20 48H38M50 48H76M88 48H190M202 48H228M240 48H288"/>
+                    <path d="M20 72H38M50 72H152M164 72H190M202 72H288"/>
+                    <path d="M20 96H76M88 96H190M202 96H266M278 96H288"/>
+                    <path d="M20 120H114M126 120H190M202 120H228M240 120H288"/>
+                    <path d="M20 144H38M50 144H152M164 144H190M202 144H266M278 144H288"/>
+                    <path d="M20 168H76M88 168H114M126 168H228M240 168H288"/>
+                  </g>
+                  <path d="M234 4V12M120 4V36M44 4V84M196 4V156" fill="none" stroke="var(--band-signal)" stroke-width="1.25" stroke-dasharray="1 4" stroke-linecap="round" opacity="0.75"/>
+                  <g fill="var(--band-signal)">
+                    <circle cx="234" cy="19" r="4"/>
+                    <circle cx="120" cy="43" r="4"/>
+                    <circle cx="44" cy="91" r="4"/>
+                    <circle cx="196" cy="163" r="4"/>
+                  </g>
+                  <g class="warden-layer-num" text-anchor="middle">
+                    <text x="8" y="27">1</text>
+                    <text x="8" y="51">2</text>
+                    <text x="8" y="75">3</text>
+                    <text x="8" y="99">4</text>
+                    <text x="8" y="123">5</text>
+                    <text x="8" y="147">6</text>
+                    <text x="8" y="171">7</text>
+                  </g>
+                  <!-- Christmas: a Santa hat sitting on the top layer, tipped a
+                       little, as on BlockNSFW's Warden dial. -->
+                  <g class="xmas-hat xmas-hat-layers" transform="translate(82 23) rotate(-5) scale(0.4) translate(-55 -80)">
+                    <defs>
+                      <linearGradient id="xmas-hat-red" x1="0.1" y1="0.1" x2="0.9" y2="0.9"><stop offset="0" stop-color="#e5523d" /><stop offset="0.55" stop-color="#c4352a" /><stop offset="1" stop-color="#8f2219" /></linearGradient>
+                      <radialGradient id="xmas-hat-fur" cx="0.4" cy="0.3" r="0.8"><stop offset="0" stop-color="#ffffff" /><stop offset="0.7" stop-color="#eef2f3" /><stop offset="1" stop-color="#c9d4da" /></radialGradient>
+                    </defs>
+                    <path d="M20 70 C24 44 46 18 80 16 C102 15 118 28 122 48 C115 43 106 41 98 43 C92 52 90 61 90 70 Z" fill="url(#xmas-hat-red)" />
+                    <path d="M98 43 C106 41 115 43 122 48 C113 46.5 105 47 99 50 Z" fill="#3c0806" fill-opacity="0.35" />
+                    <path d="M31 63 C35 46 50 29 69 23" fill="none" stroke="#ffffff" stroke-opacity="0.32" stroke-width="2.4" stroke-linecap="round" />
+                    <g class="xmas-hat-pom" fill="url(#xmas-hat-fur)"><circle cx="122" cy="54" r="9.5" /><circle cx="115.5" cy="50" r="3.6" /><circle cx="128.5" cy="50.5" r="3.6" /><circle cx="122" cy="45.5" r="3.6" /><circle cx="116.5" cy="59.5" r="3.4" /><circle cx="127.5" cy="60" r="3.4" /></g>
+                    <g fill="url(#xmas-hat-fur)"><path d="M10 66 Q55 57 100 66 Q103 73 100 80 Q55 72 10 80 Q7 73 10 66 Z" /><circle cx="14" cy="65" r="3.6" /><circle cx="26" cy="63" r="3.6" /><circle cx="38" cy="61.7" r="3.6" /><circle cx="50" cy="61.2" r="3.6" /><circle cx="62" cy="61.2" r="3.6" /><circle cx="74" cy="61.9" r="3.6" /><circle cx="86" cy="63.2" r="3.6" /><circle cx="98" cy="65.2" r="3.6" /><circle cx="14" cy="79.6" r="3.4" /><circle cx="26" cy="78" r="3.4" /><circle cx="38" cy="77" r="3.4" /><circle cx="50" cy="76.5" r="3.4" /><circle cx="62" cy="76.5" r="3.4" /><circle cx="74" cy="77.1" r="3.4" /><circle cx="86" cy="78.3" r="3.4" /><circle cx="98" cy="80" r="3.4" /></g>
+                  </g>
+                </svg>
+                <figcaption class="warden-figure-caption">No gap runs through all seven</figcaption>
+              </figure>
               <button class="warden-hide" id="warden-hide" type="button" aria-label="Hide this message" aria-controls="warden-band">
                 <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
               </button>
             </div>
             <button class="warden-folded" id="warden-folded" type="button" aria-controls="warden-band" hidden>
               <span class="warden-folded-name">Warden</span>
-              <span class="warden-folded-clock"><span data-warden-clock>23:59:41</span> &middot; makes you wait</span>
+              <span class="warden-folded-line">Open beta &middot; nothing gets through all seven</span>
               <span class="warden-folded-show">Show</span>
             </button>
           </section>
