@@ -14,6 +14,16 @@
 
 const SIEVE_CHANGELOG = [
   {
+    version: "1.6.1",
+    date: "November 2026",
+    items: [
+      "New, for December: Christmas. Snow falls over the toolbar popup, these settings and the blocked page, and settles where a real ledge would hold it: on the lines, the tops of switches and buttons, and the tops of the letters in the big headings. A string of old-style coloured lights hangs along the top, and Warden's dial wears a Santa hat. Take hold of the wire and let go, or tap a line to knock its snow off.",
+      "It comes on by itself on 1 December and packs itself away on 2 January. Settings › Advanced › Appearance has a Christmas switch: on to have it sooner, off to skip it this year. Either choice is for this Christmas only, so next December it comes back by itself. In the popup, the countdown under Sieve's name (“23 days to Christmas”) opens a quick way to turn it off.",
+      "It stays out of the way: never on websites, never across the urge screen on the blocked page, and a still picture if your computer is set to reduce motion.",
+      "Sieve now starts dark. If you never chose a theme, your settings, the popup, the blocked page and what Sieve shows on websites are dark from this update. If you chose Light, Dark or Match my system, nothing changes, and Settings › Advanced › Appearance switches it any time.",
+    ],
+  },
+  {
     version: "1.6.0",
     date: "November 2026",
     items: [
