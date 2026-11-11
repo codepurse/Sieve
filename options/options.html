@@ -204,13 +204,25 @@
                 </svg>
                 <figcaption class="warden-figure-caption">No gap runs through all seven</figcaption>
               </figure>
+              <!-- Warden's Product Hunt launch: Saturday 5 December 2026, 12:01 AM
+                   Pacific. A row across the foot of the band, hidden here and
+                   shown by options.js (setupWardenLaunch()) only until launch day
+                   ends in Pacific time; its words change on the day itself. -->
+              <div class="warden-launch" id="warden-launch" hidden>
+                <p class="warden-launch-when">
+                  <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M6 1.5L11 10H1z" fill="currentColor"/></svg>
+                  <span id="warden-launch-when">Product Hunt &middot; <time datetime="2026-12-05T00:01-08:00">Sat 5 December &middot; 12:01 AM Pacific</time></span>
+                </p>
+                <p class="warden-launch-text" id="warden-launch-text">Warden launches on Product Hunt. An upvote on the day helps more people find it.</p>
+                <a class="warden-launch-link" id="warden-launch-link" href="https://www.producthunt.com/products/warden-9?launch=warden-12" target="_blank" rel="noopener noreferrer"><span id="warden-launch-cta">Support the launch</span><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 11.5l7-7M6 4.5h5.5V10" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+              </div>
               <button class="warden-hide" id="warden-hide" type="button" aria-label="Hide this message" aria-controls="warden-band">
                 <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
               </button>
             </div>
             <button class="warden-folded" id="warden-folded" type="button" aria-controls="warden-band" hidden>
               <span class="warden-folded-name">Warden</span>
-              <span class="warden-folded-line">Open beta &middot; nothing gets through all seven</span>
+              <span class="warden-folded-line" id="warden-folded-line">Open beta &middot; nothing gets through all seven</span>
               <span class="warden-folded-show">Show</span>
             </button>
           </section>

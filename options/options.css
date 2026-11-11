@@ -2092,8 +2092,9 @@ html.preload .loading-veil {
 .warden-band {
   position: relative;
   display: flex;
+  flex-wrap: wrap; /* the launch row takes a line of its own */
   align-items: center;
-  gap: 44px;
+  gap: 24px 44px;
   padding: 32px 36px;
   color: var(--on-band);
   background: var(--band);
@@ -2204,6 +2205,65 @@ html.preload .loading-veil {
 .warden-folded:focus-visible {
   outline: 2px solid var(--band-signal);
   outline-offset: 3px;
+}
+
+/* Product Hunt launch (5 December 2026): a row across the foot of the band,
+   under a rule, in the brass signal. options.js shows it until launch day
+   ends and changes its words on the day. */
+.warden-launch {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--band-rule);
+}
+
+.warden-launch[hidden] {
+  display: none;
+}
+
+.warden-launch-when {
+  display: inline-flex;
+  flex-basis: 100%; /* its own line: the sentence and the link share the next */
+  align-items: baseline;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--band-signal);
+}
+
+.warden-launch-when svg {
+  flex: none;
+  align-self: center;
+}
+
+.warden-launch-text {
+  flex: 1 1 18rem;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--on-band-2);
+}
+
+.warden-launch-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--band-signal);
+  text-decoration-color: color-mix(in srgb, var(--band-signal) 45%, transparent);
+  text-underline-offset: 3px;
+}
+
+.warden-launch-link:hover {
+  color: var(--on-band);
+  text-decoration-color: currentColor;
 }
 
 /* The seven plates: an illustration, so it is hidden from screen readers in
@@ -2342,7 +2402,7 @@ html.preload .loading-veil {
    shrink first, then go. */
 @container (max-width: 860px) {
   .warden-band {
-    gap: 32px;
+    gap: 24px 32px;
   }
 
   .warden-layers {

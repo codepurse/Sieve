@@ -786,8 +786,9 @@ async function applyStoredSettings(store) {
   setupDarkPatterns(store);        // Module 3A — relocated from the popup
   setupToxicSites(store);          // per-site toggles — relocated from the popup
 
-  // Warden — the pine band at the top of the Overview.
+  // Warden — the pine band at the top of the Overview, and its Product Hunt row.
   setupWarden(store);
+  setupWardenLaunch();
 
   // Protection Dashboard — today / week stats from the shared stats store.
   await setupDashboard(store);
@@ -3904,6 +3905,55 @@ function setupWarden(store) {
     chrome.storage.local.set({ wardenFolded: false });
   });
   setFolded(!!store.wardenFolded);
+}
+
+// --- Warden on Product Hunt --------------------------------------------------
+// Launch day is Saturday 5 December 2026, from 12:01 AM Pacific (PST, UTC−8)
+// until midnight Pacific, when Product Hunt's day ends. Before it, the row in
+// the band says when; on the day, it asks for the upvote; after it, the row is
+// gone, so an install still on this release never points at an old launch.
+// The row and its link are in options.html; this picks the phase and its words.
+const WARDEN_LAUNCH = {
+  start: Date.UTC(2026, 11, 5, 8, 1), // 12:01 AM PST
+  end: Date.UTC(2026, 11, 6, 8, 0), // midnight PST: launch day is over
+};
+
+function wardenLaunchPhase(now = Date.now()) {
+  if (now < WARDEN_LAUNCH.start) return "soon";
+  if (now < WARDEN_LAUNCH.end) return "live";
+  return "over";
+}
+
+// "Saturday 4:01 PM" in the reader's time zone, or "" when that is Pacific
+// anyway (the row already says 12:01 AM Pacific).
+function wardenLaunchLocalTime(timeZone) {
+  const opts = { weekday: "long", hour: "numeric", minute: "2-digit" };
+  const here = new Intl.DateTimeFormat(undefined, { ...opts, timeZone }).format(WARDEN_LAUNCH.start);
+  const pacific = new Intl.DateTimeFormat(undefined, { ...opts, timeZone: "America/Los_Angeles" }).format(WARDEN_LAUNCH.start);
+  return here === pacific ? "" : here.replace(/\s/g, " "); // one piece: never "4:01 / PM"
+}
+
+function setupWardenLaunch(now = Date.now()) {
+  const row = document.getElementById("warden-launch");
+  if (!row) return;
+  const phase = wardenLaunchPhase(now);
+  row.hidden = phase === "over";
+  if (phase === "over") return;
+
+  const when = document.getElementById("warden-launch-when");
+  const text = document.getElementById("warden-launch-text");
+  const cta = document.getElementById("warden-launch-cta");
+  const folded = document.getElementById("warden-folded-line");
+  if (phase === "soon") {
+    const local = wardenLaunchLocalTime();
+    if (local && text) text.textContent += ` That's ${local} where you are.`;
+    if (folded) folded.textContent = "On Product Hunt 5 December · open beta";
+  } else {
+    if (when) when.textContent = "Live on Product Hunt · today";
+    if (text) text.textContent = "Warden is on Product Hunt today. An upvote helps more people find it.";
+    if (cta) cta.textContent = "Upvote Warden";
+    if (folded) folded.textContent = "Live on Product Hunt today · open beta";
+  }
 }
 
 // ===========================================================================
