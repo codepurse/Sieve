@@ -164,6 +164,18 @@
     },
     {
       "matches": [
+        "*://www.reddit.com/*"
+      ],
+      "js": [
+        "content/reddit-clean.js"
+      ],
+      "css": [
+        "content/reddit-clean.css"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
         "<all_urls>"
       ],
       "js": [

@@ -1362,6 +1362,44 @@ const SITE_CLEANUP_SITES = [
       },
     ],
   },
+  {
+    // content/reddit-clean.js + content/reddit-clean.css. hideVoteCounts and
+    // hideTrending reach inside Reddit's components through an adopted sheet;
+    // hideAnswers does both (the page, and the search box's Ask row).
+    id: "reddit",
+    name: "Reddit",
+    masterLabel: "Clean up Reddit",
+    masterDesc: "Master switch for everything below",
+    groups: [
+      {
+        title: "Feeds",
+        items: [
+          { key: "hideHomeFeed", label: "Hide the home feed", desc: "Empties Home, Popular, All and News. Search, your communities and their threads still work" },
+          { key: "hideTrending", label: "Hide trending searches", desc: "Clicking into the search box no longer lists what's trending. Suggestions as you type still work" },
+          { key: "hideCommunitySuggestions", label: "Hide community suggestions", desc: "Removes Popular Communities from the sidebar and empties the Explore page" },
+        ],
+      },
+      {
+        title: "On a thread",
+        items: [
+          { key: "hideRelatedPosts", label: "Hide “More posts you may like”", desc: "Removes the related posts beside a thread and under its comments. The thread and its comments stay" },
+          { key: "hideVoteCounts", label: "Hide vote counts", desc: "Hides the score between the vote arrows on posts and comments. Voting still works" },
+        ],
+      },
+      {
+        title: "AI",
+        items: [
+          { key: "hideAnswers", label: "Hide Reddit Answers", desc: "Removes the AI answer above search results, the “People also ask about” box beside a thread, and the Ask button in the search box" },
+        ],
+      },
+      {
+        title: "Prompts",
+        items: [
+          { key: "hideSignupPrompts", label: "Hide sign-up prompts", desc: "Removes the “Join” panel and Google's sign-in pop-up you see when signed out. The Log In button stays" },
+        ],
+      },
+    ],
+  },
 ];
 
 // One switch row in a Site Cleanup card, matching the markup used by the

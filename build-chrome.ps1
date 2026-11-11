@@ -89,6 +89,8 @@ $RequiredAssets = @(
     "rules\google-web-only-rules.json",
     "content\google-clean.js",
     "content\google-clean.css",
+    "content\reddit-clean.js",
+    "content\reddit-clean.css",
     "popup\popup.html",
     "options\options.html"
 )

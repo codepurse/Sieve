@@ -1,0 +1,98 @@
+/* content/reddit-clean.css
+ * Sieve — Reddit cleanup (Site Cleanup module).
+ *
+ * The manifest injects this file on www.reddit.com at document_start, next to
+ * content/reddit-clean.js. Every rule is scoped to a class on <html> that the
+ * script adds from the user's settings, so the file is inert until a switch is
+ * turned on, and hiding never waits on JavaScript.
+ *
+ * Three switches also reach INSIDE Reddit's components (the score between the
+ * vote arrows, and the search box's dropdown), where a page stylesheet cannot
+ * go. Those rules are in content/reddit-clean.js, which adopts them into each
+ * component's shadow root.
+ *
+ * Reddit names its building blocks, and those names are what this leans on:
+ * custom elements (shreddit-app, shreddit-post, pdp-right-rail), ids
+ * (#main-content, #popular-communities-list, #answers-suggested-queries-pdp)
+ * and the route Reddit stamps on its app. Heading text and aria-labels are
+ * never used — they are translated.
+ *
+ * Verified on www.reddit.com, signed out, November 2026:
+ *   page kind     shreddit-app[routename]: frontpage (Home, and /r/all signed
+ *                 out, which redirects there), popular, news, explore-page,
+ *                 subreddit, post_page, global_serp. Reddit changes page
+ *                 without a reload and updates the attribute as it goes, so
+ *                 these rules follow every in-site click with no script.
+ *                 "all" is the signed-in /r/all; it could not be checked.
+ *   feed          main#main-content holds the sort bar and shreddit-feed
+ *   communities   aside > div > li#popular-communities-list (sidebar);
+ *                 shreddit-post > [slot=related-community-recommendation]
+ *   related       aside > pdp-right-rail (beside a thread); #mosaic-pdp-feed
+ *                 (under the comments)
+ *   Answers       #answers-suggested-queries-pdp (beside a thread);
+ *                 .search-answers-preview-section (top of search results);
+ *                 links to /answers (the signed-in left menu)
+ *   sign-up       #left-sidebar-container > faceplate-tracker[source=xpromo]
+ *                 (the "Join" panel); auth-flow-google-one-tap-prompt
+ *
+ * :has() needs Chrome 105+ / Firefox 121+. On anything older those rules are
+ * ignored and the page stays as Reddit made it.
+ */
+
+/* ==========================================================================
+   Feeds
+   ========================================================================== */
+
+html.sv-r-hide-home shreddit-app:is([routename="frontpage"], [routename="popular"], [routename="all"], [routename="news"]) #main-content > * {
+  display: none !important;
+}
+
+/* A blank page reads as breakage, so say who emptied it. */
+html.sv-r-hide-home shreddit-app:is([routename="frontpage"], [routename="popular"], [routename="all"], [routename="news"]) #main-content::after,
+html.sv-r-hide-communities shreddit-app[routename="explore-page"] #main-content::after {
+  content: "Feed hidden by Sieve";
+  display: block;
+  padding: 5rem 1rem;
+  text-align: center;
+  font: 500 0.95rem/1.6 system-ui, sans-serif;
+  opacity: 0.5;
+}
+
+/* ==========================================================================
+   Community suggestions
+   ========================================================================== */
+
+html.sv-r-hide-communities shreddit-app[routename="explore-page"] #main-content > *,
+html.sv-r-hide-communities aside:has(> div > #popular-communities-list),
+html.sv-r-hide-communities shreddit-post > [slot="related-community-recommendation"] {
+  display: none !important;
+}
+
+/* ==========================================================================
+   Beside and under a thread
+   ========================================================================== */
+
+html.sv-r-hide-related aside:has(> pdp-right-rail),
+html.sv-r-hide-related #mosaic-pdp-feed {
+  display: none !important;
+}
+
+/* ==========================================================================
+   Reddit Answers (AI)
+   ========================================================================== */
+
+html.sv-r-hide-answers #answers-suggested-queries-pdp,
+html.sv-r-hide-answers #main-content :has(> .search-answers-preview-section),
+html.sv-r-hide-answers .search-answers-preview-section,
+html.sv-r-hide-answers #left-sidebar-container a[href^="/answers"] {
+  display: none !important;
+}
+
+/* ==========================================================================
+   Sign-up prompts (signed out)
+   ========================================================================== */
+
+html.sv-r-hide-signup #left-sidebar-container > faceplate-tracker[source="xpromo"],
+html.sv-r-hide-signup auth-flow-google-one-tap-prompt {
+  display: none !important;
+}

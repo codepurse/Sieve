@@ -21,6 +21,8 @@ const SIEVE_CHANGELOG = [
       "It comes on by itself on 1 December and packs itself away on 2 January. Settings › Advanced › Appearance has a Christmas switch: on to have it sooner, off to skip it this year. Either choice is for this Christmas only, so next December it comes back by itself. In the popup, the countdown under Sieve's name (“23 days to Christmas”) opens a quick way to turn it off.",
       "It stays out of the way: never on websites, never across the urge screen on the blocked page, and a still picture if your computer is set to reduce motion.",
       "Sieve now starts dark. If you never chose a theme, your settings, the popup, the blocked page and what Sieve shows on websites are dark from this update. If you chose Light, Dark or Match my system, nothing changes, and Settings › Advanced › Appearance switches it any time.",
+      "New in Settings › Site cleanup: Reddit. Hide the home feed (Home, Popular, All and News), the trending searches that drop down from an empty search box, community suggestions, and “More posts you may like” beside a thread and under its comments, so a visit from a search can stay one thread long. Your communities, search and the threads themselves stay.",
+      "Also for Reddit: hide the vote counts (the arrows still work), Reddit Answers (the AI answer above search results, “People also ask about” beside a thread, and the Ask button in the search box), and the sign-up panel and Google sign-in pop-up you see when signed out. Every switch is off until you turn it on.",
     ],
   },
   {

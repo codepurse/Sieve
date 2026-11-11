@@ -53,7 +53,10 @@ const RULES_PATH = "rules/google-web-only-rules.json";
 function googleCard() {
   const list = OPTIONS.indexOf("const SITE_CLEANUP_SITES");
   const start = OPTIONS.indexOf('id: "google"', list);
-  const end = OPTIONS.indexOf("function scRow");
+  const last = OPTIONS.indexOf("function scRow");
+  // Up to the next site's card (each opens a line with "  {"), or the list's end.
+  const next = OPTIONS.indexOf("\n  {", start);
+  const end = next > start && next < last ? next : last;
   assert.ok(list > 0 && start > list && end > start, "the Google card was not found in options.js");
   return OPTIONS.slice(start, end);
 }
