@@ -14,7 +14,8 @@
 // 2. THE STYLESHEET CAN ONLY EVER HIDE A BOX, NEVER A RESULT. Every rule that
 //    hides a whole result block insists on the innermost block, so a future
 //    Google layout that wraps several results in one block makes the rule find
-//    nothing rather than take results down with a box.
+//    nothing rather than take results down with a box. Every other rule
+//    refuses, by itself, any element that holds the results.
 //
 // 3. WHERE IT RUNS. Only on www.google.<country> pages — never on every page,
 //    which would cost every site the user visits for a feature about one.
@@ -26,7 +27,8 @@
 //
 // As with the other content-script tests, this proves the decisions, not that
 // Google's markup still matches — that was checked on live google.com
-// (October 2026, English and German), and should be again when Google moves.
+// (October 2026, English and German; the AI Overview again in November 2026),
+// and should be again when Google moves.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -188,6 +190,32 @@ test("a rule that hides a whole result block only ever takes the innermost one",
   for (const { selector } of blockRules) {
     assert.match(selector, /:not\(:has\(div\.MjjYud\)\)$/, `${selector} could hide a block holding real results`);
   }
+});
+
+const KEEPS_RESULTS = ":not(:has(#center_col, #rso, div.MjjYud))";
+
+test("every other rule refuses anything that holds the results", () => {
+  // A block rule is held to the innermost block above. Every other rule names
+  // an element by an id, class or attribute that Google is free to move or
+  // reuse, so it has to refuse, by itself, to take the results column, the
+  // results list or a result down with it.
+  const others = cssRules().filter((r) => !/div\.MjjYud:has/.test(r.selector));
+  assert.ok(others.length >= 8, `expected the AI, AI Mode and box rules, found ${others.length}`);
+  for (const { selector } of others) {
+    assert.ok(selector.endsWith(KEEPS_RESULTS), `${selector} could hide the results along with a box`);
+  }
+});
+
+test("the AI Overview box is found beside the results column, at any depth", () => {
+  // November 2026: Google moved #center_col and the AI Overview box out of
+  // #rcnt into one unnamed div under it. "A child of #rcnt holding the AI
+  // Overview" then meant that div, and the All tab came up blank.
+  const box = cssRules().find(
+    (r) => r.selector.startsWith("html.sv-g-hide-ai-overview ") && r.selector.includes("#Odp5De, .hdzaWe")
+  );
+  assert.ok(box, "the rule for the AI Overview's own box is missing");
+  assert.match(box.selector, /:has\(> #center_col\) > div:not\(#center_col\)/, "find the box as a sibling of #center_col");
+  assert.doesNotMatch(box.selector, /#rcnt > div/, "a child of #rcnt can be the wrapper around the results");
 });
 
 test("boxes are found by the tab they link to, never by their (translated) heading", () => {
