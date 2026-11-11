@@ -3,10 +3,10 @@
 // DuckDuckGo-, Brave-, Swisscows- and Yahoo-shaped results pages.
 // Run: node test/search-filter-serp-test.mjs
 //
-// Each page is served under the engine's real hostname (Chrome's
-// --host-resolver-rules points it at the local server), so the content script
-// runs its genuine engine test and its genuine selectors rather than a stubbed
-// version of them.
+// Each page is served under the engine's real address (Chrome asks this file
+// for every request over DevTools; see respond()), so the content script runs
+// its genuine engine test and its genuine selectors rather than a stubbed
+// version of them. Nothing a page asks for reaches the network.
 //
 // The fixtures below are modelled on markup read off the live pages: Bing's
 // li.b_algo with an h2 title, a second h3, and every link wrapped in
@@ -15,15 +15,13 @@
 // What this still canNOT tell you is whether those selectors match what the
 // engines serve TODAY — see the note at the top of the content script.
 //
-// Requires Chrome installed. Skips with a message if it isn't found.
+// Requires Chrome installed and Node 22+. Skips with a message without them.
 
-import http from "node:http";
-import https from "node:https";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -37,6 +35,10 @@ const CHROME = [
 ].find((p) => fs.existsSync(p));
 if (!CHROME) {
   console.log("search-filter-serp: SKIPPED (Chrome not found)");
+  process.exit(0);
+}
+if (typeof WebSocket === "undefined") {
+  console.log("search-filter-serp: SKIPPED (needs Node 22+ for its built-in WebSocket)");
   process.exit(0);
 }
 
@@ -584,24 +586,22 @@ function checkBlocklist(id, r) {
   }
 }
 
-// `tls`: the case needs the self-signed certificate below (HSTS), and is
-// skipped without openssl.
 const CASES = [
   { id: "google", host: "www.google.com", url: "/search?q=test", body: GOOGLE },
-  { id: "bing", host: "www.bing.com", url: "/search?q=test", body: BING, tls: true },
+  { id: "bing", host: "www.bing.com", url: "/search?q=test", body: BING },
   { id: "duckduckgo", host: "duckduckgo.com", url: "/?q=test", body: DDG },
   // Opened from a ?q= link: every link wrapped in //duckduckgo.com/l/?uddg=…
   { id: "duckduckgo-html", host: "html.duckduckgo.com", url: "/html/?q=test", body: DDG_HTML(true) },
   // Searched from its own box: a POST to /html/, so no ?q= in the address.
   { id: "duckduckgo-html-post", host: "html.duckduckgo.com", url: "/html/", body: DDG_HTML(false) },
-  { id: "brave", host: "search.brave.com", url: "/search?q=test", body: page("test - Brave Search", BRAVE_MAIN, ".title"), tls: true },
+  { id: "brave", host: "search.brave.com", url: "/search?q=test", body: page("test - Brave Search", BRAVE_MAIN, ".title") },
   {
-    id: "swisscows", host: "swisscows.com", url: "/en/web?query=test", tls: true,
+    id: "swisscows", host: "swisscows.com", url: "/en/web?query=test",
     body: page("Web pages for test - Swisscows", SWISSCOWS_STYLE + SWISSCOWS_RESULTS(SOURCES), "h1"),
   },
-  { id: "yahoo", host: "search.yahoo.com", url: "/search?p=test", body: YAHOO, tls: true },
+  { id: "yahoo", host: "search.yahoo.com", url: "/search?p=test", body: YAHOO },
   {
-    id: "brave-rerender", host: "search.brave.com", url: "/search?q=test&rr=1", body: BRAVE_RERENDER, tls: true,
+    id: "brave-rerender", host: "search.brave.com", url: "/search?q=test&rr=1", body: BRAVE_RERENDER,
     check: (r) => {
       const t = r.byTitle || {};
       eq(r.threw, undefined, `brave-rerender: page threw: ${r.threw}`);
@@ -614,7 +614,7 @@ const CASES = [
     },
   },
   {
-    id: "swisscows-spa", host: "swisscows.com", url: "/en", body: SWISSCOWS_SPA, tls: true,
+    id: "swisscows-spa", host: "swisscows.com", url: "/en", body: SWISSCOWS_SPA,
     check: (r) => {
       const t = r.byTitle || {};
       eq(r.threw, undefined, `swisscows-spa: page threw: ${r.threw}`);
@@ -728,83 +728,153 @@ const CASES = [
   },
 ];
 
-// www.bing.com is in Chrome's HSTS preload list, so it refuses plain HTTP no
-// matter where the hostname resolves. Serving TLS is the only way to exercise
-// Bing's real engine test. The certificate is generated fresh into a temp dir
-// on every run — nothing is committed, and no key outlives the process.
-function selfSignedCert(dir) {
-  const key = path.join(dir, "key.pem");
-  const cert = path.join(dir, "cert.pem");
-  try {
-    execFileSync(
-      "openssl",
-      ["req", "-x509", "-newkey", "rsa:2048", "-keyout", key, "-out", cert,
-       "-days", "1", "-nodes", "-subj", "/CN=localhost"],
-      { stdio: "ignore", env: { ...process.env, MSYS_NO_PATHCONV: "1" } }
-    );
-    return { key: fs.readFileSync(key), cert: fs.readFileSync(cert) };
-  } catch (_) {
-    return null; // no openssl — the Bing case is skipped below
-  }
-}
+// How a page reaches Chrome. Every case is served under the engine's real
+// address, but nothing goes to the network: Chrome hands each request the page
+// makes to this file over the DevTools protocol (Fetch interception), and
+// respond() answers it. That happens before any DNS lookup, proxy or
+// certificate check, so www.bing.com (HSTS-preloaded) needs no certificate, and
+// no proxy can carry the test past its own pages. One did: with Warden's
+// filtering proxy on the machine, and Chrome held to the system proxy by
+// policy, the old --host-resolver-rules mapping was skipped and every case
+// loaded the real engine, which answered with its bot check. A request for any
+// host that is not a case's is refused.
+const HOSTS = new Set(CASES.map((c) => c.host));
 
-const certDir = fs.mkdtempSync(path.join(os.tmpdir(), "sieve-serp-tls-"));
-const tls = selfSignedCert(certDir);
-const SCHEME = tls ? "https" : "http";
-
-const handler = ((req, res) => {
-  const host = String(req.headers.host || "").split(":")[0];
+function respond(host, pathAndQuery) {
   // Several cases share duckduckgo.com, so the address picks the page.
-  const match = CASES.find((c) => c.host === host && c.url === req.url) || CASES.find((c) => c.host === host);
-  const urlPath = req.url.split("?")[0];
+  const match = CASES.find((c) => c.host === host && c.url === pathAndQuery) || CASES.find((c) => c.host === host);
+  const urlPath = pathAndQuery.split("?")[0];
   // Anything under /common or /content is a real extension file; everything
-  // else on a mapped host is that engine's results page.
+  // else on a case's host is that engine's results page.
   if (!urlPath.startsWith("/common/") && !urlPath.startsWith("/content/") && match) {
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    return res.end(match.body);
+    return { status: 200, type: "text/html; charset=utf-8", body: Buffer.from(match.body) };
   }
   const file = path.join(ROOT, urlPath);
   if (!file.startsWith(ROOT) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
-    res.writeHead(404);
-    return res.end("not found");
+    return { status: 404, type: "text/plain", body: Buffer.from("not found") };
   }
-  res.writeHead(200, { "content-type": "application/javascript; charset=utf-8" });
-  res.end(fs.readFileSync(file));
-});
+  return { status: 200, type: "application/javascript; charset=utf-8", body: fs.readFileSync(file) };
+}
 
-const server = tls
-  ? https.createServer({ key: tls.key, cert: tls.cert }, handler)
-  : http.createServer(handler);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function run(kase, port) {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "sieve-serp-"));
-  const map = CASES.map((c) => `MAP ${c.host} 127.0.0.1:${port}`).join(", ");
-  return new Promise((resolve, reject) => {
-    execFile(
-      CHROME,
-      [
-        "--headless=new",
-        "--disable-gpu",
-        `--host-resolver-rules=${map}`,
-        `--user-data-dir=${profile}`,
-        "--window-size=1100,900",
-        "--virtual-time-budget=20000",
-        ...(tls ? ["--ignore-certificate-errors"] : []),
-        "--dump-dom",
-        `${SCHEME}://${kase.host}${kase.url}`,
-      ],
-      { maxBuffer: 64 * 1024 * 1024 },
-      (err, stdout) => {
-        fs.rmSync(profile, { recursive: true, force: true });
-        if (err) return reject(err);
-        const found = /&lt;&lt;&lt;(.*?)&gt;&gt;&gt;/s.exec(stdout);
-        if (!found) return reject(new Error(`${kase.id}: the page never reported results`));
-        resolve(
-          JSON.parse(found[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&#39;/g, "'"))
-        );
-      }
-    );
+// Settles with `promise`, or fails with `message` after `ms` — without leaving
+// a timer behind to hold the process open.
+function within(ms, promise, message) {
+  let timer;
+  const late = new Promise((_, reject) => (timer = setTimeout(() => reject(new Error(message)), ms)));
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+// A DevTools connection to the browser's one page: send() a command, on() an
+// event. Chrome writes the port it chose into the profile.
+async function devtools(profile) {
+  const portFile = path.join(profile, "DevToolsActivePort");
+  let port;
+  let page;
+  for (let i = 0; i < 300 && !page; i++) {
+    await sleep(100);
+    if (!port && fs.existsSync(portFile)) port = Number(fs.readFileSync(portFile, "utf8").split("\n")[0]) || undefined;
+    if (!port) continue;
+    const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()).catch(() => []);
+    page = targets.find((t) => t.type === "page");
+  }
+  if (!page) throw new Error("Chrome never opened a page to drive");
+
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = () => reject(new Error("could not connect to Chrome's DevTools"));
   });
+  let id = 0;
+  const waiting = new Map();
+  const handlers = new Map();
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id) {
+      const w = waiting.get(m.id);
+      waiting.delete(m.id);
+      if (w) m.error ? w.reject(new Error(`${m.error.message}`)) : w.resolve(m.result);
+    } else {
+      for (const fn of handlers.get(m.method) || []) fn(m.params);
+    }
+  };
+  return {
+    send: (method, params = {}) =>
+      new Promise((resolve, reject) => {
+        const i = ++id;
+        waiting.set(i, { resolve, reject });
+        ws.send(JSON.stringify({ id: i, method, params }));
+      }),
+    on: (method, fn) => handlers.set(method, [...(handlers.get(method) || []), fn]),
+    close: () => ws.close(),
+  };
+}
+
+async function run(kase) {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "sieve-serp-"));
+  const chrome = spawn(
+    CHROME,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      `--user-data-dir=${profile}`,
+      "--window-size=1100,900",
+      "--remote-debugging-port=0",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-background-networking",
+      "about:blank",
+    ],
+    { stdio: "ignore" }
+  );
+  const exited = new Promise((r) => chrome.once("exit", r));
+  let cdp;
+  try {
+    cdp = await devtools(profile);
+    cdp.on("Fetch.requestPaused", ({ requestId, request }) => {
+      const u = new URL(request.url);
+      const answer = HOSTS.has(u.hostname)
+        ? cdp.send("Fetch.fulfillRequest", (({ status, type, body }) => ({
+            requestId,
+            responseCode: status,
+            responseHeaders: [{ name: "Content-Type", value: type }],
+            body: body.toString("base64"),
+          }))(respond(u.hostname, u.pathname + u.search)))
+        : cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" });
+      answer.catch(() => {}); // the page may already be gone
+    });
+    await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+
+    // What --virtual-time-budget did for --dump-dom: run the page's clock 20s
+    // ahead, holding it while a request is open, then read the page. The clock
+    // is stopped until the page is there: on an idle about:blank the whole
+    // budget would run out before the navigation began.
+    const ranOut = new Promise((r) => cdp.on("Emulation.virtualTimeBudgetExpired", r));
+    await cdp.send("Emulation.setVirtualTimePolicy", { policy: "pause" });
+    await cdp.send("Page.navigate", { url: `https://${kase.host}${kase.url}` });
+    await cdp.send("Emulation.setVirtualTimePolicy", { policy: "pauseIfNetworkFetchesPending", budget: 20000 });
+    await within(60000, ranOut, `${kase.id}: the page's clock never ran out`);
+
+    const { result } = await cdp.send("Runtime.evaluate", {
+      expression: "document.documentElement.outerHTML",
+      returnByValue: true,
+    });
+    const found = /&lt;&lt;&lt;(.*?)&gt;&gt;&gt;/s.exec(result.value);
+    if (!found) throw new Error(`${kase.id}: the page never reported results`);
+    return JSON.parse(found[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&#39;/g, "'"));
+  } finally {
+    if (cdp) {
+      await within(5000, cdp.send("Browser.close"), "").catch(() => {});
+      cdp.close();
+    }
+    await within(10000, exited, "").catch(() => chrome.kill());
+    try {
+      fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (_) {
+      // A temp profile Windows still holds is left for the OS to clear.
+    }
+  }
 }
 
 let checks = 0;
@@ -813,18 +883,12 @@ const eq = (actual, expected, message) => {
   checks++;
 };
 
-server.listen(0, "127.0.0.1", async () => {
-  const { port } = server.address();
+(async () => {
   try {
     // SF_ONLY=duckduckgo-images runs one page, for working on one engine.
-    const running = CASES.filter((c) => tls || !c.tls)
-      .filter((c) => !process.env.SF_ONLY || c.id === process.env.SF_ONLY);
-    if (!tls) {
-      const skipped = CASES.filter((c) => c.tls).map((c) => c.id).join(", ");
-      console.log(`search-filter-serp: NOTE — openssl not found, skipping ${skipped} (need TLS for HSTS)`);
-    }
+    const running = CASES.filter((c) => !process.env.SF_ONLY || c.id === process.env.SF_ONLY);
     for (const kase of running) {
-      const r = await run(kase, port);
+      const r = await run(kase);
       if (kase.check) {
         kase.check(r);
         continue;
@@ -936,8 +1000,5 @@ server.listen(0, "127.0.0.1", async () => {
   } catch (err) {
     console.error(err.message);
     process.exitCode = 1;
-  } finally {
-    server.close();
-    fs.rmSync(certDir, { recursive: true, force: true });
   }
-});
+})();
