@@ -71,8 +71,8 @@
         // key from a BlockNSFW one. Until it is set, Pro cannot be activated.
         benefitIds: ["4c41be51-3c05-44a5-ac59-76108b4b8b6c"],
         // Without it the settings page hides the Buy button. Sieve Pro at
-        // $34.99, with the $10 launch discount preset on the link until
-        // 2 January 2027 (see `launch` below).
+        // $34.99; through New Year's Day the link needs the 45% Christmas
+        // discount preset in place of the $10 launch one (see `launch` below).
         checkoutUrl: "https://buy.polar.sh/polar_cl_qjDvSCcQ0ADA26pvzsvFIutGFMuX0HVcE4EwI2ZOsU1",
         api: "https://api.polar.sh",
         // Where buyers find their key and see the browsers it is on.
@@ -87,11 +87,14 @@
       },
     },
     priceLabel: "$34.99",
-    // A launch price, quoted until the day `until` begins (in the buyer's
-    // own time zone) and then gone by itself, so Settings never quotes a
-    // price the checkout has stopped charging. It only says what the price
-    // is: the product's price in Polar has to change on the same day.
-    launch: { priceLabel: "$24.99", until: "2027-01-01" },
+    // A lower price for a while, quoted until the day `until` begins (in the
+    // buyer's own time zone) and then gone by itself, so Settings never
+    // quotes a price the checkout has stopped charging. It only says what the
+    // price is: the discount in Polar has to start and end on the same days.
+    // `name` is what Settings calls it ("a Christmas price until 1 January").
+    // Christmas 2026: 45% off $34.99 is $15.7455 off; $19.24 assumes Polar
+    // rounds that to $15.75. It replaces the $24.99 launch price.
+    launch: { priceLabel: "$19.24", until: "2027-01-02", name: "Christmas price" },
   };
 
   function store() {
@@ -183,9 +186,10 @@
     return !!s.organizationId && s.benefitIds.length > 0;
   }
 
-  // The price Settings quotes: the launch price until it ends, then the full
-  // one. { label, regular, launch, lastDay }: lastDay is the launch price's
-  // last day, or null when there is no launch price (any more).
+  // The price Settings quotes: the lower price until it ends, then the full
+  // one. { label, regular, launch, lastDay }, and while the lower price lasts
+  // `name` too ("launch price" unless the config names it). lastDay is its
+  // last day, or null when there is no lower price (any more).
   function price(now = Date.now()) {
     const regular = CONFIG.priceLabel;
     const full = { label: regular, regular, launch: false, lastDay: null };
@@ -195,7 +199,8 @@
     const ends = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
     if (!(now < ends.getTime())) return full;
     const lastDay = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) - 1);
-    return { label: l.priceLabel, regular, launch: true, lastDay };
+    const name = typeof l.name === "string" && l.name.trim() ? l.name.trim() : "launch price";
+    return { label: l.priceLabel, regular, launch: true, lastDay, name };
   }
 
   function apiBase() {

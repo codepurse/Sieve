@@ -87,8 +87,9 @@ test("options.css: every dark rule steps aside for Light; the pine bands' two ma
   while ((m = re.exec(css))) {
     assert.match(m[1], /:not\(\[data-theme="light"\]\)/, `dark rule without the Light escape: ${m[1].trim()}`);
   }
-  // The Warden band on the Overview, and the Supporter plate in the index.
-  for (const band of [".warden", ".nav-plate"]) {
+  // The Christmas note and the Warden band on the Overview, and the Supporter
+  // plate in the index.
+  for (const band of [".holiday", ".warden", ".nav-plate"]) {
     const underSystem = blockAfter(css, `:root:not([data-theme="light"]) ${band} {`);
     const forced = blockAfter(css, `:root[data-theme="dark"] ${band} {`);
     assert.deepEqual(declarations(forced), declarations(underSystem), band);

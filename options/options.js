@@ -786,6 +786,10 @@ async function applyStoredSettings(store) {
   setupDarkPatterns(store);        // Module 3A — relocated from the popup
   setupToxicSites(store);          // per-site toggles — relocated from the popup
 
+  // The maker's Christmas note above it, until New Year's Day; after setupPro,
+  // which decides whether there is a Supporter page to point at.
+  setupHoliday();
+
   // Warden — the pine band at the top of the Overview, and its Product Hunt row.
   setupWarden(store);
   setupWardenLaunch();
@@ -2539,20 +2543,21 @@ function setupPro(store) {
   // Bought, but Polar has not confirmed it in 30 days: nothing offers it for sale.
   let paused = P.isPaused(store.proLicence);
 
-  // The launch price while it lasts, and when it ends; then the full price.
+  // The lower price while it lasts, by its name, and when it ends; then the
+  // full price.
   const price = P.price();
   for (const el of document.querySelectorAll(".pro-price")) el.textContent = price.label;
   const launch = document.getElementById("pro-launch");
   if (launch && price.launch) {
     const day = price.lastDay.toLocaleDateString(undefined, { day: "numeric", month: "long" });
-    launch.textContent = ` (a launch price until ${day}, then ${price.regular})`;
+    launch.textContent = ` (a ${price.name} until ${day}, then ${price.regular})`;
     launch.hidden = false;
   }
-  // The button says it too: "$24.99 launch price", then "$34.99 once". So does
-  // the plate in the index.
+  // The button says it too: "$19.24 Christmas price", then "$34.99 once". So
+  // does the plate in the index.
   for (const id of ["pro-buy-terms", "nav-pro-terms"]) {
     const terms = document.getElementById(id);
-    if (terms && price.launch) terms.textContent = "launch price";
+    if (terms && price.launch) terms.textContent = price.name;
   }
 
   // The plate at the end of the index. It appears once Pro is on sale, or once
@@ -3876,6 +3881,62 @@ async function setupDashboard() {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.sieveStats) render();
   });
+}
+
+// ===========================================================================
+// Christmas 2026 — the maker's note above Warden (markup in options.html).
+// ===========================================================================
+
+// Shown until the end of New Year's Day by this computer's calendar, the last
+// day of the Christmas price (SievePro.CONFIG.launch), and not after.
+const HOLIDAY_ENDS = new Date(2027, 0, 2).getTime();
+
+function setupHoliday(now = Date.now()) {
+  const section = document.getElementById("holiday");
+  const band = document.getElementById("holiday-band");
+  const folded = document.getElementById("holiday-folded");
+  const hideBtn = document.getElementById("holiday-hide");
+  if (!section || !band || !folded || !hideBtn) return;
+  if (now >= HOLIDAY_ENDS) {
+    section.remove();
+    return;
+  }
+
+  // Open on every visit. The × folds it to its one-line bar for this visit
+  // only, and the bar's "Show" opens it again; nothing is kept.
+  function setFolded(isFolded) {
+    band.hidden = isFolded;
+    folded.hidden = !isFolded;
+  }
+  hideBtn.addEventListener("click", () => {
+    setFolded(true);
+    folded.focus();
+  });
+  folded.addEventListener("click", () => {
+    setFolded(false);
+    hideBtn.focus();
+  });
+  setFolded(false);
+
+  // A build without Supporter has no Supporter page (setupPro removed it), so
+  // nothing to point at, and no price to take 45% off.
+  if (!document.getElementById("section-pro")) {
+    const sieve = document.getElementById("holiday-gift-sieve");
+    if (sieve) sieve.hidden = true;
+  }
+
+  // BlockNSFW's store differs per browser. Edge's user agent also carries
+  // "Chrome/", so it is asked first; anything else is the Chrome Web Store.
+  const blocknsfw = document.getElementById("holiday-blocknsfw");
+  if (blocknsfw) {
+    const ua = navigator.userAgent;
+    const url = /Firefox\//.test(ua)
+      ? blocknsfw.dataset.storeFirefox
+      : /Edg\//.test(ua)
+        ? blocknsfw.dataset.storeEdge
+        : blocknsfw.dataset.storeChrome;
+    if (url) blocknsfw.href = url;
+  }
 }
 
 // ===========================================================================

@@ -188,11 +188,11 @@
       return {
         text: ".section-title, .sidebar-brand .wordmark, .dashboard-hero-num",
         lines: ".sidebar, .group, .group-body > .field, .switch-row",
-        boxes: ".slider, .btn, .theme-preview, .warden-folded",
-        // The Warden band and the Supporter plate: deep snow on top, folded
-        // over the edge, icicles under it. Warden's top layer wears a Santa hat
-        // (options.html), not snow.
-        roofs: "#warden-band, .nav-plate",
+        boxes: ".slider, .btn, .theme-preview, .warden-folded, .holiday-folded",
+        // The maker's Christmas note, the Warden band and the Supporter plate:
+        // deep snow on top, folded over the edge, icicles under it. Warden's
+        // top layer wears a Santa hat (options.html), not snow.
+        roofs: "#holiday-band, #warden-band, .nav-plate",
         festoon: {
           span: 250, top: 2, slack: 1.045, seg: 7, every: 4, scale: 0.85, drop: 26,
           region: function (W, H) {

@@ -2052,6 +2052,557 @@ html.preload .loading-veil {
 }
 
 /* ==========================================================================
+   Christmas 2026 — a note from the maker, above Warden
+   ========================================================================== */
+
+/* A letter, not a setting, so it sits on its own ink band, as BlockNSFW's
+   does; the pine stays Warden's. The brass is the same signal. The letter
+   rises line by line; the sieve draws itself, then rocks, and snow sifts
+   through it onto the drift. Reduced motion gets it still, with the snow
+   caught mid-fall. options.js → setupHoliday() folds it for a visit, and
+   takes it away after New Year's Day. */
+.holiday {
+  --band: #1a1916;
+  --on-band: #f9f7f2;
+  --on-band-2: #a9a59a;
+  --band-signal: #c99a3a;
+  --band-rule: rgba(249, 247, 242, 0.16);
+  margin: 28px 0 0;
+}
+
+/* Dark: written twice, as every dark palette is (see sieve-ui.css);
+   test/theme-test.mjs keeps the two identical. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .holiday {
+    --band: #26261f;
+    --on-band: #ede9df;
+    --on-band-2: #a9a59a;
+    --band-signal: #c99a3a;
+    --band-rule: rgba(237, 233, 223, 0.16);
+  }
+}
+
+:root[data-theme="dark"] .holiday {
+  --band: #26261f;
+  --on-band: #ede9df;
+  --on-band-2: #a9a59a;
+  --band-signal: #c99a3a;
+  --band-rule: rgba(237, 233, 223, 0.16);
+}
+
+/* The note, then Warden under it with a smaller gap. */
+.holiday + .warden {
+  margin-top: 16px;
+}
+
+.holiday-band {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  grid-template-areas:
+    "letter figure"
+    "gifts gifts";
+  gap: 0 44px;
+  padding: 32px 36px 28px;
+  color: var(--on-band);
+  background: var(--band);
+  border-radius: var(--r-1);
+  animation: fade-in var(--t-view) var(--ease) both;
+}
+
+.holiday-band[hidden] {
+  display: none;
+}
+
+.holiday-letter {
+  grid-area: letter;
+  min-width: 0;
+  max-width: 36rem;
+}
+
+.holiday-kicker {
+  padding-right: 32px; /* clear of the × */
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--on-band-2);
+}
+
+.holiday-name {
+  color: var(--band-signal);
+}
+
+.holiday-dot {
+  margin: 0 6px;
+}
+
+.holiday-title {
+  margin-top: 12px;
+  font-family: var(--font-serif);
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: var(--on-band);
+}
+
+/* "Hey, everyone." on a line of its own, the greeting under it. */
+.holiday-title em {
+  display: block;
+  font-style: italic;
+}
+
+.holiday-lead {
+  margin-top: 14px;
+  font-family: var(--font-serif);
+  font-size: 18px;
+  line-height: 1.5;
+  color: var(--on-band);
+  text-wrap: pretty;
+}
+
+.holiday-text {
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--on-band-2);
+  text-wrap: pretty;
+}
+
+/* The promise, set apart on a brass rule. */
+.holiday-promise {
+  margin-top: 14px;
+  padding: 2px 0 2px 14px;
+  border-left: 2px solid var(--band-signal);
+  font-family: var(--font-serif);
+  font-size: 19px;
+  font-style: italic;
+  line-height: 1.4;
+  color: var(--on-band);
+}
+
+/* Signed as the About page's letter is. */
+.holiday-sign {
+  margin-top: 18px;
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-style: italic;
+  color: var(--on-band);
+}
+
+.holiday-sign-with {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 15px;
+  color: var(--on-band-2);
+}
+
+.holiday-rise {
+  animation: holiday-rise 700ms var(--ease) calc(var(--d, 0) * 110ms) backwards;
+}
+
+@keyframes holiday-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+/* The sieve, sifting snow. */
+.holiday-figure {
+  grid-area: figure;
+  align-self: center;
+  margin: 0;
+}
+
+.holiday-sift {
+  display: block;
+  width: 240px;
+  height: auto;
+  overflow: visible;
+}
+
+.sift-sieve {
+  transform-box: view-box;
+  transform-origin: 124px 58px;
+  animation: sift-rock 3.2s ease-in-out 1.4s infinite alternate;
+}
+
+.sift-bowl {
+  fill: none;
+  stroke: var(--on-band);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-dasharray: 200;
+  animation: sift-draw 1.1s var(--ease) 200ms backwards;
+}
+
+.sift-rim {
+  fill: none;
+  stroke: var(--band-signal);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.sift-ring {
+  fill: none;
+  stroke: var(--band-signal);
+  stroke-width: 1.6;
+}
+
+.sift-holes {
+  fill: none;
+  stroke: var(--on-band-2);
+  stroke-width: 1.2;
+  animation: holiday-fade 600ms var(--ease) 800ms backwards;
+}
+
+.sift-flake {
+  fill: var(--on-band);
+  animation: sift-fall var(--t) linear calc(1.4s + var(--d)) infinite backwards;
+}
+
+.sift-drift {
+  fill: none;
+  stroke: var(--on-band-2);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  --len: 240;
+  stroke-dasharray: 240;
+  animation: sift-draw 1.2s var(--ease) 400ms backwards;
+}
+
+.sift-pine {
+  fill: none;
+  stroke: var(--on-band-2);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: holiday-rise 700ms var(--ease) calc(900ms + var(--d, 0) * 140ms) backwards;
+}
+
+.sift-star {
+  fill: var(--band-signal);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: holiday-fade 700ms var(--ease) 1.2s backwards, sift-twinkle 2.8s ease-in-out 2s infinite alternate;
+}
+
+@keyframes sift-draw {
+  from {
+    stroke-dashoffset: var(--len, 200);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes sift-rock {
+  from {
+    transform: rotate(-3deg);
+  }
+  to {
+    transform: rotate(3deg);
+  }
+}
+
+@keyframes sift-fall {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  12%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx), var(--fy));
+  }
+}
+
+@keyframes sift-twinkle {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.35;
+  }
+}
+
+@keyframes holiday-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The holiday prices: three hairline columns, each a way through. */
+.holiday-gifts {
+  grid-area: gifts;
+  margin-top: 26px;
+  padding-top: 14px;
+  border-top: 1px solid var(--band-rule);
+}
+
+.holiday-gifts-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--on-band-2);
+}
+
+.holiday-gifts-label {
+  color: var(--band-signal);
+}
+
+.holiday-gift-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.holiday-gift-list > li {
+  min-width: 0;
+  border-left: 1px solid var(--band-rule);
+}
+
+.holiday-gift-list > li:first-child {
+  border-left: 0;
+}
+
+.holiday-gift-list > li[hidden] {
+  display: none;
+}
+
+.holiday-gift {
+  display: grid;
+  grid-template-areas:
+    "name"
+    "plan"
+    "off";
+  justify-items: start;
+  height: 100%;
+  padding: 4px 20px 6px;
+  color: var(--on-band);
+  text-decoration: none;
+}
+
+.holiday-gift-list > li:first-child .holiday-gift {
+  padding-left: 0;
+}
+
+.holiday-gift-name {
+  grid-area: name;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-serif);
+  font-size: 18px;
+  line-height: 1.3;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+.holiday-gift-name svg {
+  color: var(--on-band-2);
+}
+
+.holiday-gift-plan {
+  grid-area: plan;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--on-band-2);
+}
+
+.holiday-gift-off {
+  grid-area: off;
+  margin-top: 10px;
+  font-family: var(--font-serif);
+  font-size: 32px;
+  font-variant-numeric: lining-nums; /* Sieve's serif sets old-style numbers */
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--band-signal);
+}
+
+.holiday-gift:hover .holiday-gift-name {
+  text-decoration-line: underline;
+}
+
+.holiday-gift:hover .holiday-gift-name svg {
+  color: var(--on-band);
+}
+
+.holiday-band a:focus-visible,
+.holiday-band button:focus-visible,
+.holiday-folded:focus-visible {
+  outline: 2px solid var(--band-signal);
+  outline-offset: 3px;
+}
+
+.holiday-hide {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--on-band-2);
+  background: none;
+  border: 0;
+  border-radius: var(--r-1);
+  cursor: pointer;
+  transition: color var(--t-press) var(--ease);
+}
+
+.holiday-hide:hover {
+  color: var(--on-band);
+}
+
+/* Folded for this visit: one line, as Warden's folds. */
+.holiday-folded {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 20px;
+  font: inherit;
+  text-align: left;
+  color: var(--on-band);
+  background: var(--band);
+  border: 0;
+  border-radius: var(--r-1);
+  cursor: pointer;
+}
+
+.holiday-folded[hidden] {
+  display: none;
+}
+
+.holiday-folded-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-serif);
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+
+.holiday-folded-line {
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--on-band-2);
+}
+
+.holiday-folded-show {
+  font-size: 13px;
+}
+
+.holiday-folded:hover .holiday-folded-show {
+  color: var(--band-signal);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .holiday-band,
+  .holiday-band * {
+    animation: none !important;
+  }
+
+  /* The snow caught mid-fall. */
+  .sift-flake {
+    opacity: 0.9;
+    transform: translate(calc(var(--dx) / 2), calc(var(--fy) * 0.45));
+  }
+}
+
+/* Narrower: the sieve shrinks, then stands under the letter. */
+@container (max-width: 860px) {
+  .holiday-band {
+    grid-template-columns: minmax(0, 1fr) 180px;
+    gap: 0 32px;
+  }
+
+  .holiday-sift {
+    width: 180px;
+  }
+}
+
+@container (max-width: 660px) {
+  .holiday-band {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "letter"
+      "figure"
+      "gifts";
+  }
+
+  .holiday-figure {
+    justify-self: center;
+    margin-top: 22px;
+  }
+}
+
+@container (max-width: 600px) {
+  .holiday-band {
+    padding: 22px 20px;
+  }
+
+  .holiday-title {
+    font-size: 26px;
+  }
+
+  /* One row each, the price at the right. */
+  .holiday-gift-list {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 4px;
+  }
+
+  .holiday-gift-list > li {
+    border-left: 0;
+    border-top: 1px solid var(--band-rule);
+  }
+
+  .holiday-gift-list > li:first-child {
+    border-top: 0;
+  }
+
+  .holiday-gift,
+  .holiday-gift-list > li:first-child .holiday-gift {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "name off"
+      "plan off";
+    align-items: center;
+    padding: 10px 0;
+  }
+
+  .holiday-gift-off {
+    margin-top: 0;
+    font-size: 26px;
+  }
+}
+
+/* ==========================================================================
    Warden — the pine band at the top of the Overview
    ========================================================================== */
 

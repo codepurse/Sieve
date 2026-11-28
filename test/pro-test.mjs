@@ -540,22 +540,38 @@ test("the shipped config: live mode, Monolab's live store, and a complete sandbo
   assert.equal(sandbox.api, "https://sandbox-api.polar.sh");
 });
 
-test("the launch price is quoted until its last day, then the full price, with no update needed", () => {
+test("the Christmas price is quoted through New Year's Day, then the full price, with no update needed", () => {
   assert.equal(SHIPPED.priceLabel, "$34.99");
-  assert.deepEqual(SHIPPED.launch, { priceLabel: "$24.99", until: "2027-01-01" });
+  assert.deepEqual(SHIPPED.launch, { priceLabel: "$19.24", until: "2027-01-02", name: "Christmas price" });
+  // 45% off, to the cent.
+  const cents = (label) => Math.round(Number(label.slice(1)) * 100);
+  assert.equal(cents(SHIPPED.launch.priceLabel), cents(SHIPPED.priceLabel) - Math.round(cents(SHIPPED.priceLabel) * 0.45));
   // Local times, as the buyer's clock reads them.
-  const lastEvening = new Date(2026, 11, 31, 23, 59, 59).getTime();
-  const firstMorning = new Date(2027, 0, 1, 0, 0, 0).getTime();
+  const lastEvening = new Date(2027, 0, 1, 23, 59, 59).getTime();
+  const firstMorning = new Date(2027, 0, 2, 0, 0, 0).getTime();
 
-  const during = P.price(new Date(2026, 10, 20, 12).getTime());
-  assert.equal(during.label, "$24.99");
+  const during = P.price(new Date(2026, 11, 24, 12).getTime());
+  assert.equal(during.label, "$19.24");
   assert.equal(during.regular, "$34.99");
   assert.equal(during.launch, true);
-  assert.deepEqual([during.lastDay.getFullYear(), during.lastDay.getMonth(), during.lastDay.getDate()], [2026, 11, 31]);
+  assert.equal(during.name, "Christmas price");
+  assert.deepEqual([during.lastDay.getFullYear(), during.lastDay.getMonth(), during.lastDay.getDate()], [2027, 0, 1]);
 
-  assert.equal(P.price(lastEvening).label, "$24.99");
+  assert.equal(P.price(lastEvening).label, "$19.24");
   assert.deepEqual(P.price(firstMorning), { label: "$34.99", regular: "$34.99", launch: false, lastDay: null });
   assert.equal(P.price(firstMorning + 90 * DAY).label, "$34.99");
+});
+
+test("a lower price with no name of its own is a launch price", () => {
+  const saved = P.CONFIG.launch;
+  try {
+    for (const name of [undefined, "", "  ", 7]) {
+      P.CONFIG.launch = { priceLabel: "$24.99", until: "2099-01-01", name };
+      assert.equal(P.price(T0).name, "launch price", JSON.stringify(name));
+    }
+  } finally {
+    P.CONFIG.launch = saved;
+  }
 });
 
 test("no launch price, or a broken one, quotes the full price", () => {
