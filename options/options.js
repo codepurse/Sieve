@@ -3887,8 +3887,10 @@ async function setupDashboard() {
 // Christmas 2026 — the maker's note above Warden (markup in options.html).
 // ===========================================================================
 
-// Shown until the end of New Year's Day by this computer's calendar, the last
-// day of the Christmas price (SievePro.CONFIG.launch), and not after.
+// Shown from 1 December through New Year's Day by this computer's calendar,
+// the days of the Christmas price (SievePro.CONFIG.launch), and not outside
+// them: it appears and goes by itself, with no update.
+const HOLIDAY_STARTS = new Date(2026, 11, 1).getTime();
 const HOLIDAY_ENDS = new Date(2027, 0, 2).getTime();
 
 function setupHoliday(now = Date.now()) {
@@ -3897,7 +3899,7 @@ function setupHoliday(now = Date.now()) {
   const folded = document.getElementById("holiday-folded");
   const hideBtn = document.getElementById("holiday-hide");
   if (!section || !band || !folded || !hideBtn) return;
-  if (now >= HOLIDAY_ENDS) {
+  if (now < HOLIDAY_STARTS || now >= HOLIDAY_ENDS) {
     section.remove();
     return;
   }

@@ -17,7 +17,7 @@ const SIEVE_CHANGELOG = [
     version: "1.6.2",
     date: "November 2026",
     items: [
-      "A Christmas note at the top of the Overview, until New Year's Day: a few words from the one who makes Sieve, a small drawing of Sieve sifting snow, and the holiday prices. Sieve Supporter is $19.24 instead of $34.99 through New Year's Day, and every protection in Sieve stays free, as always. The × folds the note to one line.",
+      "A Christmas note at the top of the Overview, from 1 December to New Year's Day: a few words from the one who makes Sieve, a small drawing of Sieve sifting snow, and the holiday prices. Over the same days Sieve Supporter is $19.24 instead of $34.99, and every protection in Sieve stays free, as always. The note comes and goes by itself, and the × folds it to one line.",
       "New in Settings › Site cleanup: Reddit. Hide the home feed (Home, Popular, All and News), the trending searches that drop down from an empty search box, community suggestions, and “More posts you may like” beside a thread and under its comments, so a visit from a search can stay one thread long. Your communities, search and the threads themselves stay.",
       "Also for Reddit: hide the vote counts (the arrows still work), Reddit Answers (the AI answer above search results, “People also ask about” beside a thread, and the Ask button in the search box), and the sign-up panel and Google sign-in pop-up you see when signed out. Every switch is off until you turn it on.",
       "Fixed: with “Hide AI Overviews” on, Google's All tab could come up blank. Google now puts the AI Overview and the results in one box, and Sieve was hiding the whole box. It hides only the AI Overview again, and none of the Google switches will hide a box that holds your results.",

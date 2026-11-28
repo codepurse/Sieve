@@ -540,26 +540,55 @@ test("the shipped config: live mode, Monolab's live store, and a complete sandbo
   assert.equal(sandbox.api, "https://sandbox-api.polar.sh");
 });
 
-test("the Christmas price is quoted through New Year's Day, then the full price, with no update needed", () => {
+test("the Christmas price is quoted from 1 December through New Year's Day, then the full price, with no update needed", () => {
   assert.equal(SHIPPED.priceLabel, "$34.99");
-  assert.deepEqual(SHIPPED.launch, { priceLabel: "$19.24", until: "2027-01-02", name: "Christmas price" });
+  assert.deepEqual(SHIPPED.launch, [
+    { priceLabel: "$19.24", from: "2026-12-01", until: "2027-01-02", name: "Christmas price" },
+    { priceLabel: "$24.99", until: "2027-01-01" },
+  ]);
   // 45% off, to the cent.
   const cents = (label) => Math.round(Number(label.slice(1)) * 100);
-  assert.equal(cents(SHIPPED.launch.priceLabel), cents(SHIPPED.priceLabel) - Math.round(cents(SHIPPED.priceLabel) * 0.45));
+  assert.equal(cents(SHIPPED.launch[0].priceLabel), cents(SHIPPED.priceLabel) - Math.round(cents(SHIPPED.priceLabel) * 0.45));
   // Local times, as the buyer's clock reads them.
+  const eve = new Date(2026, 10, 30, 23, 59, 59).getTime();
+  const first = new Date(2026, 11, 1, 0, 0, 0).getTime();
   const lastEvening = new Date(2027, 0, 1, 23, 59, 59).getTime();
   const firstMorning = new Date(2027, 0, 2, 0, 0, 0).getTime();
+  const ymd = (d) => [d.getFullYear(), d.getMonth(), d.getDate()];
+
+  // Before Christmas: the launch price, as 1.6.1 quoted it.
+  const before = P.price(eve);
+  assert.equal(before.label, "$24.99");
+  assert.equal(before.name, "launch price");
+  assert.deepEqual(ymd(before.lastDay), [2026, 11, 31]);
 
   const during = P.price(new Date(2026, 11, 24, 12).getTime());
   assert.equal(during.label, "$19.24");
   assert.equal(during.regular, "$34.99");
   assert.equal(during.launch, true);
   assert.equal(during.name, "Christmas price");
-  assert.deepEqual([during.lastDay.getFullYear(), during.lastDay.getMonth(), during.lastDay.getDate()], [2027, 0, 1]);
+  assert.deepEqual(ymd(during.lastDay), [2027, 0, 1]);
 
+  assert.equal(P.price(first).label, "$19.24", "from the first moment of 1 December");
   assert.equal(P.price(lastEvening).label, "$19.24");
   assert.deepEqual(P.price(firstMorning), { label: "$34.99", regular: "$34.99", launch: false, lastDay: null });
   assert.equal(P.price(firstMorning + 90 * DAY).label, "$34.99");
+});
+
+test("lower prices: the first that applies today wins, and a period not yet begun waits", () => {
+  const saved = P.CONFIG.launch;
+  try {
+    P.CONFIG.launch = [
+      { priceLabel: "$9.99", from: "2099-06-01", until: "2099-07-01", name: "summer price" },
+      { priceLabel: "$24.99", until: "2099-01-01" },
+      { priceLabel: "$1.00", until: "2099-01-01", name: "never reached" },
+    ];
+    assert.equal(P.price(T0).label, "$24.99", "summer has not begun; the next one applies");
+    assert.equal(P.price(new Date(2099, 5, 15).getTime()).label, "$9.99");
+    assert.equal(P.price(new Date(2099, 5, 15).getTime()).name, "summer price");
+  } finally {
+    P.CONFIG.launch = saved;
+  }
 });
 
 test("a lower price with no name of its own is a launch price", () => {
@@ -577,7 +606,13 @@ test("a lower price with no name of its own is a launch price", () => {
 test("no launch price, or a broken one, quotes the full price", () => {
   const saved = P.CONFIG.launch;
   try {
-    for (const launch of [undefined, null, {}, { priceLabel: "$24.99" }, { priceLabel: "$24.99", until: "next year" }, { until: "2099-01-01" }]) {
+    for (const launch of [
+      undefined, null, {}, [], [null],
+      { priceLabel: "$24.99" },
+      { priceLabel: "$24.99", until: "next year" },
+      { until: "2099-01-01" },
+      [{ priceLabel: "$24.99", from: "soon", until: "2099-01-01" }], // a broken start never applies
+    ]) {
       P.CONFIG.launch = launch;
       assert.deepEqual(P.price(T0), { label: "$34.99", regular: "$34.99", launch: false, lastDay: null }, JSON.stringify(launch));
     }

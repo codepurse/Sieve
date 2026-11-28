@@ -7,7 +7,8 @@
 // Pinned here: the note leads the Overview, above Warden; it says hello, thank
 // you and that every protection stays free; it lists the holiday prices and
 // where each goes; it opens on every visit and its × folds it for that visit
-// only, keeping nothing; it is gone from 2 January 2027 by itself; and a build
+// only, keeping nothing; it appears on 1 December 2026 and is gone from
+// 2 January 2027 by itself, the days of the Christmas price; and a build
 // without Supporter doesn't offer what it can't sell.
 
 import test from "node:test";
@@ -55,15 +56,15 @@ function run({ now = new Date(2026, 11, 24, 12).getTime(), ua = "Mozilla/5.0 Chr
     "holiday-blocknsfw": element({ dataset: { ...STORES }, href: STORES.storeChrome }),
     "section-pro": pro ? element() : null
   };
-  const start = JS.indexOf("const HOLIDAY_ENDS");
+  const start = JS.indexOf("const HOLIDAY_STARTS");
   const end = JS.indexOf("function setupWarden(");
   assert.ok(start > 0 && end > start, "setupHoliday was not found in options.js");
   // No chrome: the note must keep nothing, so it never needs storage.
   const ctx = { document: { getElementById: (id) => els[id] || null }, navigator: { userAgent: ua } };
   vm.createContext(ctx);
-  vm.runInContext(JS.slice(start, end) + "\nglobalThis.out = { HOLIDAY_ENDS, setupHoliday };", ctx);
+  vm.runInContext(JS.slice(start, end) + "\nglobalThis.out = { HOLIDAY_STARTS, HOLIDAY_ENDS, setupHoliday };", ctx);
   ctx.out.setupHoliday(now);
-  return { els, HOLIDAY_ENDS: ctx.out.HOLIDAY_ENDS };
+  return { els, HOLIDAY_STARTS: ctx.out.HOLIDAY_STARTS, HOLIDAY_ENDS: ctx.out.HOLIDAY_ENDS };
 }
 
 test("the note leads the Overview, above the Warden band", () => {
@@ -115,12 +116,27 @@ test("it opens on every visit, and its × folds it for that visit only, keeping 
   assert.match(HTML, /<button class="holiday-folded" id="holiday-folded" type="button" aria-controls="holiday-band" hidden>/);
 });
 
-test("shown through New Year's Day, by this computer's calendar, then gone", () => {
-  assert.equal(run({ now: new Date(2026, 10, 28, 12).getTime() }).els.holiday.removed, false);
-  assert.equal(run({ now: new Date(2027, 0, 1, 23, 59).getTime() }).els.holiday.removed, false);
-  const after = run({ now: new Date(2027, 0, 2, 0, 0).getTime() });
-  assert.equal(after.els.holiday.removed, true);
-  assert.equal(after.HOLIDAY_ENDS, new Date(2027, 0, 2).getTime());
+test("shown from 1 December through New Year's Day, by this computer's calendar, and not outside them", () => {
+  const shown = (y, m, d, h = 0, min = 0) => !run({ now: new Date(y, m, d, h, min).getTime() }).els.holiday.removed;
+  assert.equal(shown(2026, 10, 28, 12), false, "not in November");
+  assert.equal(shown(2026, 10, 30, 23, 59), false, "not on the last evening of November");
+  assert.equal(shown(2026, 11, 1, 0, 0), true, "from the first moment of 1 December");
+  assert.equal(shown(2026, 11, 25, 12), true);
+  assert.equal(shown(2027, 0, 1, 23, 59), true, "through New Year's Day");
+  assert.equal(shown(2027, 0, 2, 0, 0), false, "gone on 2 January");
+  const { HOLIDAY_STARTS, HOLIDAY_ENDS } = run();
+  assert.equal(HOLIDAY_STARTS, new Date(2026, 11, 1).getTime());
+  assert.equal(HOLIDAY_ENDS, new Date(2027, 0, 2).getTime());
+});
+
+test("the note's days are the Christmas price's days", () => {
+  const pro = read("common/pro.js");
+  const christmas = /\{ priceLabel: "\$19\.24", from: "(\d{4}-\d{2}-\d{2})", until: "(\d{4}-\d{2}-\d{2})", name: "Christmas price" \}/.exec(pro);
+  assert.ok(christmas, "the Christmas price period was not found in common/pro.js");
+  const day = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d).getTime(); };
+  const { HOLIDAY_STARTS, HOLIDAY_ENDS } = run();
+  assert.equal(HOLIDAY_STARTS, day(christmas[1]), "starts with the price");
+  assert.equal(HOLIDAY_ENDS, day(christmas[2]), "ends with the price");
 });
 
 test("a build without Supporter doesn't offer Sieve's price", () => {

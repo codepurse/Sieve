@@ -71,8 +71,9 @@
         // key from a BlockNSFW one. Until it is set, Pro cannot be activated.
         benefitIds: ["4c41be51-3c05-44a5-ac59-76108b4b8b6c"],
         // Without it the settings page hides the Buy button. Sieve Pro at
-        // $34.99; through New Year's Day the link needs the 45% Christmas
-        // discount preset in place of the $10 launch one (see `launch` below).
+        // $34.99. The link's preset discount follows `launch` below: the $10
+        // launch one to 30 November, the 45% Christmas one from 1 December
+        // through New Year's Day, then none.
         checkoutUrl: "https://buy.polar.sh/polar_cl_qjDvSCcQ0ADA26pvzsvFIutGFMuX0HVcE4EwI2ZOsU1",
         api: "https://api.polar.sh",
         // Where buyers find their key and see the browsers it is on.
@@ -87,14 +88,19 @@
       },
     },
     priceLabel: "$34.99",
-    // A lower price for a while, quoted until the day `until` begins (in the
-    // buyer's own time zone) and then gone by itself, so Settings never
-    // quotes a price the checkout has stopped charging. It only says what the
-    // price is: the discount in Polar has to start and end on the same days.
-    // `name` is what Settings calls it ("a Christmas price until 1 January").
+    // Lower prices for a while. Each is quoted from the day `from` begins (no
+    // `from`: already) until the day `until` begins, in the buyer's own time
+    // zone, and is gone by itself after, so Settings never quotes a price the
+    // checkout isn't charging. The first one that applies today wins. They
+    // only say what the price is: the discount in Polar has to start and end
+    // on the same days. `name` is what Settings calls it ("a Christmas price
+    // until 1 January"); without one it is a launch price.
     // Christmas 2026: 45% off $34.99 is $15.7455 off; $19.24 assumes Polar
-    // rounds that to $15.75. It replaces the $24.99 launch price.
-    launch: { priceLabel: "$19.24", until: "2027-01-02", name: "Christmas price" },
+    // rounds that to $15.75. Before it, the $24.99 launch price as it was.
+    launch: [
+      { priceLabel: "$19.24", from: "2026-12-01", until: "2027-01-02", name: "Christmas price" },
+      { priceLabel: "$24.99", until: "2027-01-01" },
+    ],
   };
 
   function store() {
@@ -186,21 +192,34 @@
     return !!s.organizationId && s.benefitIds.length > 0;
   }
 
-  // The price Settings quotes: the lower price until it ends, then the full
-  // one. { label, regular, launch, lastDay }, and while the lower price lasts
+  // "2027-01-02" as midnight that day on this computer's clock, else null.
+  function localDay(text) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text || "");
+    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+  }
+
+  // The price Settings quotes: a lower price while one applies, else the full
+  // one. { label, regular, launch, lastDay }, and while a lower price applies
   // `name` too ("launch price" unless the config names it). lastDay is its
-  // last day, or null when there is no lower price (any more).
+  // last day, or null when no lower price applies. A period with a `from` or
+  // `until` that isn't a date never applies.
   function price(now = Date.now()) {
     const regular = CONFIG.priceLabel;
     const full = { label: regular, regular, launch: false, lastDay: null };
-    const l = CONFIG.launch;
-    const m = l && l.priceLabel && /^(\d{4})-(\d{2})-(\d{2})$/.exec(l.until || "");
-    if (!m) return full;
-    const ends = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-    if (!(now < ends.getTime())) return full;
-    const lastDay = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) - 1);
-    const name = typeof l.name === "string" && l.name.trim() ? l.name.trim() : "launch price";
-    return { label: l.priceLabel, regular, launch: true, lastDay, name };
+    const periods = Array.isArray(CONFIG.launch) ? CONFIG.launch : [CONFIG.launch];
+    for (const l of periods) {
+      if (!l || !l.priceLabel) continue;
+      const ends = localDay(l.until);
+      if (!ends || !(now < ends.getTime())) continue;
+      if (l.from !== undefined) {
+        const starts = localDay(l.from);
+        if (!starts || now < starts.getTime()) continue;
+      }
+      const lastDay = new Date(ends.getFullYear(), ends.getMonth(), ends.getDate() - 1);
+      const name = typeof l.name === "string" && l.name.trim() ? l.name.trim() : "launch price";
+      return { label: l.priceLabel, regular, launch: true, lastDay, name };
+    }
+    return full;
   }
 
   function apiBase() {
