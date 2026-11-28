@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Sieve – Website & AI Blocker: Stay Focused",
   "short_name": "Sieve",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Blocks gambling, AI tools, YouTube Shorts, AI Overviews, doomscrolling, cookie banners, popups and dark patterns. Free and private.",
   "icons": {
     "16": "icons/icon-16.png",
