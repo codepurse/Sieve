@@ -83,104 +83,185 @@ html.preload .loading-veil {
   color: var(--ink);
 }
 
-/* ---- Find a setting ------------------------------------------------------ */
+/* ---- Find a setting ------------------------------------------------------
+   Two pieces: the opener in the sidebar, drawn as the box it stands for, and
+   the sheet it opens over the page (#finder, options/finder.js). */
 
-.finder {
-  position: relative;
+.finder-entry {
   margin: 28px 0 24px;
+}
+
+.finder-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 7px 0 10px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  text-align: left;
+  color: var(--ink-3);
+  background: var(--raised);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-1);
+  cursor: pointer;
+  transition: border-color var(--t-press) var(--ease), color var(--t-press) var(--ease);
+}
+
+.finder-open:hover {
+  color: var(--ink-2);
+  border-color: var(--ink-3);
+}
+
+.finder-open > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The magnifier is a mask over a block of ink, so it takes the theme's colour
    with no second image. */
-.finder::before {
+.finder-open::before,
+.finder-line::before {
   content: "";
-  position: absolute;
-  left: 10px;
-  top: 50%;
+  flex: none;
   width: 14px;
   height: 14px;
-  margin-top: -7px;
   background: var(--ink-3);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='m20 20-4.6-4.6'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='m20 20-4.6-4.6'/%3E%3C/svg%3E") center / contain no-repeat;
-  pointer-events: none;
+}
+
+.finder-open kbd,
+.finder-close kbd,
+.finder-foot kbd {
+  flex: none;
+  min-width: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 17px;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--ink-3);
+  border: 1px solid var(--rule-strong);
+  border-radius: 2px;
+}
+
+/* The dialog is the whole window and draws nothing; the sheet inside it is what
+   you see, so a press anywhere else lands on the dialog and closes it. */
+.finder {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  padding: min(14vh, 132px) 16px 16px;
+  overflow: hidden;
+  color: var(--ink);
+  background: none;
+  border: 0;
+}
+
+.finder::backdrop {
+  background: rgba(20, 19, 16, 0.42); /* the lock dialog's veil */
+  animation: finder-veil var(--t-state) var(--ease) both;
+}
+
+.finder-sheet {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 600px;
+  max-height: min(100%, 560px);
+  margin: 0 auto;
+  overflow: hidden;
+  background: var(--raised);
+  border-radius: var(--r-2);
+  box-shadow: var(--lift);
+  animation: finder-sheet var(--t-state) var(--ease) both;
+}
+
+@keyframes finder-veil {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes finder-sheet {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+.finder-line {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px 0 20px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.finder-line::before {
+  width: 18px;
+  height: 18px;
 }
 
 .finder-input {
-  width: 100%;
-  height: 34px;
-  padding: 0 30px 0 32px;
+  flex: 1;
+  min-width: 0;
+  height: 58px;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 18px;
   color: var(--ink);
-  background: var(--raised);
-  border: 1px solid var(--rule-strong);
-  border-radius: var(--r-1);
-  -webkit-appearance: none;
-  appearance: none;
-  transition: border-color var(--t-press) var(--ease), box-shadow var(--t-press) var(--ease);
-}
-
-.finder-input::-webkit-search-cancel-button {
-  -webkit-appearance: none;
+  background: none;
+  border: 0;
+  outline: none; /* the caret is the focus mark: nothing else in here takes typing */
 }
 
 .finder-input::placeholder {
   color: var(--ink-3);
 }
 
-.finder-input:hover {
+.finder-close {
+  flex: none;
+  padding: 6px;
+  background: none;
+  border: 0;
+  border-radius: var(--r-1);
+  cursor: pointer;
+}
+
+.finder-close:hover kbd {
+  color: var(--ink);
   border-color: var(--ink-3);
 }
 
-.finder-input:focus {
-  outline: none;
-  border-color: var(--ink);
-  box-shadow: 0 0 0 1px var(--ink);
-}
-
-.finder-key {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  min-width: 18px;
-  padding: 0 5px;
-  font-size: 11px;
-  line-height: 17px;
-  text-align: center;
-  color: var(--ink-3);
-  border: 1px solid var(--rule-strong);
-  border-radius: 2px;
-  pointer-events: none;
-}
-
-.finder-input:focus ~ .finder-key,
-.finder-input:not(:placeholder-shown) ~ .finder-key {
-  display: none;
+.finder-note {
+  flex: none;
+  padding: 14px 20px 6px;
 }
 
 .finder-results {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 30;
-  width: max(100%, 320px);
-  max-height: 60vh;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 8px 8px;
   overflow-y: auto;
-  padding: 6px;
+  overscroll-behavior: contain;
+  scroll-padding-block: 8px;
   list-style: none;
-  background: var(--raised);
-  border-radius: var(--r-2);
-  box-shadow: var(--lift);
-  animation: float-in var(--t-state) var(--ease) both;
 }
 
 .finder-result {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 38px;
+  padding: 8px 12px;
   border-radius: var(--r-1);
   cursor: pointer;
 }
@@ -189,13 +270,32 @@ html.preload .loading-veil {
   background: var(--wash-strong);
 }
 
+.finder-result-words {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
 .finder-result-label {
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.35;
   color: var(--ink);
 }
 
-.finder-result-where {
+/* Shown only when the match is in the description, so it says why this is
+   here: "tinder" finds "Block dating sites". */
+.finder-result-desc {
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.finder-result-where,
+.finder-result-num {
   font-family: var(--font-mono);
   font-size: 10.5px;
   letter-spacing: 0.06em;
@@ -203,19 +303,80 @@ html.preload .loading-veil {
   color: var(--ink-3);
 }
 
+.finder-result-num {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* What the switch says now. Green means on (rule 1 in sieve-ui.css). */
+.finder-result-state {
+  flex: none;
+  min-width: 34px;
+  padding: 0 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  border: 1px solid var(--rule-strong);
+  border-radius: 2px;
+}
+
+.finder-result-state.is-on {
+  color: var(--on);
+  border-color: currentColor;
+}
+
 .finder-result mark {
   background: none;
   color: inherit;
   font-weight: 600;
   text-decoration: underline;
-  text-decoration-color: var(--rule-strong);
-  text-underline-offset: 2px;
+  text-decoration-color: var(--ink-3);
+  text-underline-offset: 3px;
 }
 
-.finder-empty {
-  padding: 10px;
-  font-size: 13px;
+.finder-none {
+  padding: 2px 12px 12px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.finder-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 10px 20px;
+  font-size: 12px;
   color: var(--ink-3);
+  border-top: 1px solid var(--rule);
+}
+
+.finder-foot kbd + kbd {
+  margin-left: 3px;
+}
+
+.finder-foot kbd {
+  display: inline-block;
+  margin-right: 3px;
+}
+
+/* A phone, or a short window: the sheet goes to the top, where the keyboard
+   won't cover it, and the keys it names aren't there to press. */
+@media (max-width: 560px), (max-height: 480px) {
+  .finder {
+    padding: 12px 12px 12px;
+  }
+
+  .finder-foot {
+    display: none;
+  }
 }
 
 /* ---- Index --------------------------------------------------------------- */
@@ -3108,20 +3269,10 @@ html.preload .loading-veil {
     align-self: center;
   }
 
-  .finder {
+  .finder-entry {
     flex: 1 1 0;
     min-width: 0;
     margin: 0;
-  }
-
-  .finder-key {
-    display: none;
-  }
-
-  .finder-results {
-    right: 0;
-    left: auto;
-    width: min(360px, calc(100vw - 32px));
   }
 
   /* The index becomes a single scrolling line of tabs. */

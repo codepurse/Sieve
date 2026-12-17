@@ -1252,6 +1252,7 @@ body {
 /* ---- Footer: the way into everything else -------------------------------- */
 
 .foot {
+  display: flex;
   margin-top: 6px;
   border-top: 1px solid var(--rule);
 }
@@ -1260,9 +1261,10 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   min-height: 42px;
-  padding: 0 18px;
+  padding: 0 14px 0 18px;
   font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 500;
@@ -1273,11 +1275,32 @@ body {
   transition: background-color var(--t-press) var(--ease);
 }
 
-.settings-link:hover {
+.find-link {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 46px;
+  color: var(--ink-2);
+  background: none;
+  border: 0;
+  border-left: 1px solid var(--rule);
+  cursor: pointer;
+  transition: background-color var(--t-press) var(--ease), color var(--t-press) var(--ease);
+}
+
+.find-link svg {
+  width: 16px;
+  height: 16px;
+}
+
+.settings-link:hover,
+.find-link:hover {
+  color: var(--ink);
   background: var(--wash);
 }
 
-.settings-link:focus-visible {
+.settings-link:focus-visible,
+.find-link:focus-visible {
   outline-offset: -3px;
 }
 

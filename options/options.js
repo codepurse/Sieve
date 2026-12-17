@@ -680,7 +680,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     requestAnimationFrame(() => document.documentElement.classList.remove("preload"));
     enhanceSwitchRows(); // name every switch by its row, and make the row clickable
     const nav = setupNav(); // one section per view, routed by the URL hash
-    setupFinder(nav); // "Find a setting" across every section
+    SieveFinder.setup(nav); // "Find a setting" (Ctrl K) across every section; finder.js
     // How long the load actually took — if it's still slow, the `read` figure
     // tells us whether chrome.storage.local is the bottleneck.
     console.debug(`[Sieve] options ready in ${Math.round(performance.now() - startedAt)}ms (settings read ${readMs}ms).`);
@@ -897,6 +897,8 @@ function setupNav() {
   }
 
   function route() {
+    // Not a place: it asks for the finder (finder.js), over whatever is open.
+    if (location.hash === SieveFinder.HASH && current) return;
     let target = null;
     try {
       const id = decodeURIComponent(location.hash.slice(1));
@@ -924,6 +926,7 @@ function setupNav() {
   route();
 
   return {
+    currentId: () => current.id,
     // Open the section an element lives in and bring the element into view.
     // Pushes a history entry, so Back returns to where the reader was.
     goTo(el) {
@@ -938,193 +941,6 @@ function setupNav() {
       );
     },
   };
-}
-
-// ===========================================================================
-// Find a setting — an index over every switch, list and group on every
-// section, so with one section on screen at a time a setting is still one
-// keystroke away. Descriptions are searched too: "tinder" finds "Block dating
-// sites" because its description names it. Press / anywhere to start.
-// ===========================================================================
-
-// The text an element carries itself, without its children's (a group title
-// without its BETA stamp).
-function ownText(el) {
-  if (!el) return "";
-  let text = "";
-  for (const node of el.childNodes) if (node.nodeType === Node.TEXT_NODE) text += node.textContent;
-  return text.replace(/\s+/g, " ").trim();
-}
-
-function setupFinder(nav) {
-  const input = document.getElementById("finder-input");
-  const list = document.getElementById("finder-results");
-  if (!input || !list || !nav) return;
-
-  const MAX_RESULTS = 8;
-  let results = [];
-  let active = -1;
-
-  // Built on every search rather than once, so rows added later (a custom
-  // doomscroll site, a list that loaded late) are always included.
-  function index() {
-    const items = [];
-    let order = 0;
-    for (const section of document.querySelectorAll("main > .section")) {
-      const sectionName = (section.querySelector(".section-title") || {}).textContent || "";
-      items.push({ el: section, label: sectionName.trim(), text: sectionName, where: "Section", kind: 0, order: order++ });
-      for (const group of section.querySelectorAll(".group")) {
-        const groupName = ownText(group.querySelector(".group-title"));
-        const groupDesc = (group.querySelector(".group-desc") || {}).textContent || "";
-        const where = `${sectionName.trim()} · ${groupName}`;
-        items.push({ el: group, label: groupName, text: `${groupName} ${groupDesc}`, where: sectionName.trim(), kind: 1, order: order++ });
-        for (const row of group.querySelectorAll(".switch-row")) {
-          const label = (row.querySelector(".label") || {}).textContent || "";
-          const desc = Array.from(row.querySelectorAll(".description")).map((d) => d.textContent).join(" ");
-          items.push({ el: row, label: label.trim(), text: `${label} ${desc}`, where, kind: 2, order: order++ });
-        }
-        for (const title of group.querySelectorAll(".field-title")) {
-          const field = title.closest(".field");
-          if (!field || field.querySelector(".switch-row")) continue; // its rows are indexed already
-          items.push({ el: field, label: title.textContent.trim(), text: title.textContent, where, kind: 2, order: order++ });
-        }
-        for (const site of group.querySelectorAll(".ds-site")) {
-          const name = (site.querySelector(".ds-site-name") || {}).textContent || "";
-          items.push({ el: site, label: `${name.trim()} daily limit`, text: `${name} limit doomscroll`, where, kind: 2, order: order++ });
-        }
-      }
-    }
-    return items;
-  }
-
-  // Hidden for a reason other than "not the current section" — a panel that is
-  // closed because its parent switch is off. Pointing at it would go nowhere.
-  function isReachable(el) {
-    for (let n = el; n && n.id !== "main"; n = n.parentElement) {
-      if (n.hidden && !n.classList.contains("section")) return false;
-    }
-    return true;
-  }
-
-  function search(query) {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-    const words = q.split(/\s+/);
-    const scored = [];
-    for (const item of index()) {
-      if (!item.label) continue;
-      const label = item.label.toLowerCase();
-      const text = `${label} ${item.text.toLowerCase()}`;
-      if (!words.every((w) => text.includes(w))) continue;
-      if (!isReachable(item.el)) continue;
-      const score = (label.startsWith(q) ? 0 : label.includes(q) ? 1 : 2) * 3 + item.kind;
-      scored.push({ ...item, score });
-    }
-    scored.sort((a, b) => a.score - b.score || a.order - b.order);
-    // The same element can match as a row and as its group; keep one.
-    const seen = new Set();
-    return scored.filter((r) => (seen.has(r.el) ? false : seen.add(r.el))).slice(0, MAX_RESULTS);
-  }
-
-  // The label with the query marked, built from text nodes — never markup.
-  function highlighted(label, query) {
-    const span = svEl("span", "finder-result-label");
-    const q = query.trim().toLowerCase();
-    const at = q ? label.toLowerCase().indexOf(q) : -1;
-    if (at < 0) {
-      span.textContent = label;
-      return span;
-    }
-    span.append(label.slice(0, at), svEl("mark", "", label.slice(at, at + q.length)), label.slice(at + q.length));
-    return span;
-  }
-
-  function setActive(i) {
-    active = i;
-    Array.from(list.children).forEach((li, j) => li.setAttribute("aria-selected", String(j === i)));
-    const li = list.children[i];
-    if (li && li.id) {
-      input.setAttribute("aria-activedescendant", li.id);
-      li.scrollIntoView({ block: "nearest" });
-    } else {
-      input.removeAttribute("aria-activedescendant");
-    }
-  }
-
-  function close() {
-    list.hidden = true;
-    list.textContent = "";
-    results = [];
-    active = -1;
-    input.setAttribute("aria-expanded", "false");
-    input.removeAttribute("aria-activedescendant");
-  }
-
-  function render() {
-    const query = input.value;
-    if (!query.trim()) return close();
-    results = search(query);
-    list.textContent = "";
-    if (!results.length) {
-      const empty = svEl("li", "finder-empty", `Nothing matches “${query.trim()}”.`);
-      empty.setAttribute("role", "presentation");
-      list.append(empty);
-    }
-    results.forEach((r, i) => {
-      const li = svEl("li", "finder-result");
-      li.id = `finder-opt-${i}`;
-      li.setAttribute("role", "option");
-      li.append(highlighted(r.label, query), svEl("span", "finder-result-where", r.where));
-      li.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the box
-      li.addEventListener("click", () => choose(i));
-      li.addEventListener("mousemove", () => active !== i && setActive(i));
-      list.append(li);
-    });
-    list.hidden = false;
-    input.setAttribute("aria-expanded", "true");
-    setActive(results.length ? 0 : -1);
-  }
-
-  function choose(i) {
-    const r = results[i];
-    if (!r) return;
-    input.value = "";
-    close();
-    nav.goTo(r.el);
-  }
-
-  input.addEventListener("input", render);
-  input.addEventListener("focus", () => input.value.trim() && render());
-  input.addEventListener("blur", () => setTimeout(close, 120));
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown" && results.length) {
-      e.preventDefault();
-      setActive((active + 1) % results.length);
-    } else if (e.key === "ArrowUp" && results.length) {
-      e.preventDefault();
-      setActive((active - 1 + results.length) % results.length);
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      choose(active < 0 ? 0 : active);
-    } else if (e.key === "Escape") {
-      if (input.value) {
-        input.value = "";
-        close();
-      } else {
-        input.blur();
-      }
-    }
-  });
-
-  // "/" starts a search from anywhere that is not already taking text.
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
-    const t = e.target;
-    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-    e.preventDefault();
-    input.focus();
-    input.select();
-  });
 }
 
 // ===========================================================================
@@ -1274,12 +1090,12 @@ const SITE_CLEANUP_SITES = [
       {
         title: "Feeds & pages",
         items: [
-          { key: "hideHome", label: "Hide home feed", desc: "Empties the home page — search and subscriptions still work" },
-          { key: "hideShorts", label: "Hide Shorts", desc: "Removes Shorts shelves and the sidebar entry; a Shorts link opens in the normal player instead of the swipe feed" },
+          { key: "hideHome", label: "Hide home feed", find: "homepage front page", desc: "Empties the home page — search and subscriptions still work" },
+          { key: "hideShorts", label: "Hide Shorts", find: "reels vertical", desc: "Removes Shorts shelves and the sidebar entry; a Shorts link opens in the normal player instead of the swipe feed" },
           { key: "hideSubscriptions", label: "Hide Subscriptions", desc: "Empties the Subscriptions feed and removes its sidebar entry" },
           { key: "hideMixes", label: "Hide mixes & radio playlists", desc: "Drops the auto-generated endless playlists from results and recommendations" },
           { key: "hideSearchExtras", label: "Hide search filler", desc: "Removes “People also search for” and “Related to your search” from results" },
-          { key: "hideSearchSuggestions", label: "Hide search suggestions", desc: "Drops the dropdown under the search box, and stops YouTube being asked for it — nothing you type is sent off to have a list built from your history. Typing and searching work as normal" },
+          { key: "hideSearchSuggestions", label: "Hide search suggestions", find: "autocomplete", desc: "Drops the dropdown under the search box, and stops YouTube being asked for it — nothing you type is sent off to have a list built from your history. Typing and searching work as normal" },
         ],
       },
       {
@@ -1301,11 +1117,11 @@ const SITE_CLEANUP_SITES = [
       {
         title: "On a video page",
         items: [
-          { key: "hideRecommended", label: "Hide recommended videos", desc: "Clears the up-next list beside a video. Live chat and playlists stay" },
+          { key: "hideRecommended", label: "Hide recommended videos", find: "suggested related sidebar", desc: "Clears the up-next list beside a video. Live chat and playlists stay" },
           { key: "hideComments", label: "Hide comments", desc: "Hides the comment section entirely — the Toxic Comment Hider then skips YouTube, since there's nothing left to read" },
           { key: "hideDescription", label: "Hide the description", desc: "Leaves just the video and its title" },
           { key: "hideChannelInfo", label: "Hide the channel row", desc: "Removes the avatar, channel name and subscribe button under the video" },
-          { key: "hideActionButtons", label: "Hide the action buttons", desc: "Removes the like, dislike, share and save row" },
+          { key: "hideActionButtons", label: "Hide the action buttons", find: "likes", desc: "Removes the like, dislike, share and save row" },
           { key: "hideLiveChat", label: "Hide live chat", desc: "Collapses the chat panel on live streams and premieres" },
           { key: "hideMerch", label: "Hide merch & tickets", desc: "Removes merchandise, ticket and offer shelves" },
         ],
@@ -1313,9 +1129,9 @@ const SITE_CLEANUP_SITES = [
       {
         title: "In the player",
         items: [
-          { key: "disableEndCards", label: "Hide end cards", desc: "Removes the video suggestions laid over the last seconds of a video, and the wall of them once it ends. The “Up next” countdown belongs to autoplay — turn that off below" },
+          { key: "disableEndCards", label: "Hide end cards", find: "end screen", desc: "Removes the video suggestions laid over the last seconds of a video, and the wall of them once it ends. The “Up next” countdown belongs to autoplay — turn that off below" },
           { key: "hideInfoCards", label: "Hide info cards", desc: "Removes the “i” teaser and its pop-out panel during playback" },
-          { key: "disableAutoplay", label: "Turn off autoplay", desc: "Flips YouTube's own autoplay switch off when a video opens. Depends on YouTube's player controls, so it's the one setting here that can break when YouTube changes" },
+          { key: "disableAutoplay", label: "Turn off autoplay", find: "auto play next", desc: "Flips YouTube's own autoplay switch off when a video opens. Depends on YouTube's player controls, so it's the one setting here that can break when YouTube changes" },
         ],
       },
       {
@@ -1325,7 +1141,7 @@ const SITE_CLEANUP_SITES = [
           { key: "blurThumbnails", label: "Blur thumbnails", desc: "A softer alternative to hiding them", shadowedBy: "hideThumbnails" },
           { key: "hideTopBar", label: "Hide the top bar", desc: "Removes the masthead, including the search box" },
           { key: "hideNotificationBell", label: "Hide the notification bell", desc: "Keeps the top bar but drops the bell and its red dot", shadowedBy: "hideTopBar" },
-          { key: "blackAndWhite", label: "Black & white", desc: "Drains the colour from every YouTube page, the video included" },
+          { key: "blackAndWhite", label: "Black & white", find: "grayscale greyscale gray grey monochrome", desc: "Drains the colour from every YouTube page, the video included" },
         ],
       },
     ],
@@ -1349,7 +1165,7 @@ const SITE_CLEANUP_SITES = [
       {
         title: "AI",
         items: [
-          { key: "hideAiOverview", label: "Hide AI Overviews", desc: "Removes the AI-written answer above the results, and the ones Google puts further down. The results themselves are untouched", shadowedBy: "webOnly" },
+          { key: "hideAiOverview", label: "Hide AI Overviews", find: "gemini summary", desc: "Removes the AI-written answer above the results, and the ones Google puts further down. The results themselves are untouched", shadowedBy: "webOnly" },
           { key: "hideAiMode", label: "Hide AI Mode", desc: "Removes the AI Mode tab and the AI Mode button in the search box. A link into AI Mode from somewhere else still opens it" },
         ],
       },
@@ -1388,7 +1204,7 @@ const SITE_CLEANUP_SITES = [
         title: "On a thread",
         items: [
           { key: "hideRelatedPosts", label: "Hide “More posts you may like”", desc: "Removes the related posts beside a thread and under its comments. The thread and its comments stay" },
-          { key: "hideVoteCounts", label: "Hide vote counts", desc: "Hides the score between the vote arrows on posts and comments. Voting still works" },
+          { key: "hideVoteCounts", label: "Hide vote counts", find: "karma upvotes score", desc: "Hides the score between the vote arrows on posts and comments. Voting still works" },
         ],
       },
       {
@@ -1400,7 +1216,7 @@ const SITE_CLEANUP_SITES = [
       {
         title: "Prompts",
         items: [
-          { key: "hideSignupPrompts", label: "Hide sign-up prompts", desc: "Removes the “Join” panel and Google's sign-in pop-up you see when signed out. The Log In button stays" },
+          { key: "hideSignupPrompts", label: "Hide sign-up prompts", find: "login register", desc: "Removes the “Join” panel and Google's sign-in pop-up you see when signed out. The Log In button stays" },
         ],
       },
     ],
@@ -1409,8 +1225,9 @@ const SITE_CLEANUP_SITES = [
 
 // One switch row in a Site Cleanup card, matching the markup used by the
 // Dark Pattern Blocker's rows.
-function scRow(label, desc) {
+function scRow(label, desc, find) {
   const row = svEl("div", "switch-row");
+  if (find) row.dataset.find = find; // other names for it; see finder.js
   const text = svEl("div", "switch-label");
   text.append(svEl("span", "label", label));
   if (desc) text.append(svEl("span", "description", desc));
@@ -1454,7 +1271,7 @@ function setupSiteCleanup(store) {
       const field = svEl("div", "field sc-group");
       field.append(svEl("h3", "field-title", group.title));
       for (const item of group.items) {
-        const { row, input } = scRow(item.label, item.desc);
+        const { row, input } = scRow(item.label, item.desc, item.find);
         input.checked = !!settings[item.key];
         field.append(row);
         subs.push({ ...item, input, group: field });
@@ -2532,7 +2349,7 @@ function setupPro(store) {
   // open-source build, where pro/settings.js is an empty stand-in as well.
   const carried = Array.isArray(window.SieveProFeatures) && window.SieveProFeatures.length > 0;
   if (!P || !carried || !window.SieveProSettings) {
-    // Gone before setupNav and setupFinder run, so no link, search or deep
+    // Gone before setupNav and the finder run, so no link, search or deep
     // link can open a section with nothing in it.
     const section = document.getElementById("section-pro");
     if (section) section.remove();

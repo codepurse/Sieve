@@ -35,25 +35,14 @@
           <span class="wordmark">Sieve</span>
         </a>
 
-        <!-- Find a setting — an index over every switch on every page, so a
-             setting is one keystroke away even though each section has its
-             own view. Built by options.js → setupFinder(). -->
-        <div class="finder" role="search">
-          <label class="sr-only" for="finder-input">Find a setting</label>
-          <input
-            id="finder-input"
-            class="finder-input"
-            type="search"
-            placeholder="Find a setting"
-            autocomplete="off"
-            spellcheck="false"
-            role="combobox"
-            aria-expanded="false"
-            aria-controls="finder-results"
-            aria-autocomplete="list"
-          />
-          <kbd class="finder-key" aria-hidden="true">/</kbd>
-          <ul class="finder-results" id="finder-results" role="listbox" aria-label="Matching settings" hidden></ul>
+        <!-- Find a setting. Looks like the box it stands for, and opens the
+             finder: the #finder dialog at the end of this page, from here or
+             with Ctrl K (⌘K on a Mac) or "/". options/finder.js. -->
+        <div class="finder-entry" role="search">
+          <button class="finder-open" id="finder-open" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K /">
+            <span>Find a setting</span>
+            <kbd id="finder-key" aria-hidden="true">Ctrl K</kbd>
+          </button>
         </div>
 
         <nav class="nav" aria-label="Settings sections">
@@ -131,7 +120,7 @@
 
       <main class="main" id="main" tabindex="-1">
         <!-- ========================== 01 Overview ========================== -->
-        <section class="section" id="section-dashboard" aria-labelledby="h-dashboard">
+        <section class="section" id="section-dashboard" data-find="home dashboard statistics stats counter" aria-labelledby="h-dashboard">
           <header class="section-head">
             <p class="section-num kicker">01 &middot; Activity</p>
             <h1 class="section-title" id="h-dashboard">Overview</h1>
@@ -328,7 +317,7 @@
         </section>
 
         <!-- ========================= 02 Screen time ======================== -->
-        <section class="section" id="section-usage" aria-labelledby="h-usage">
+        <section class="section" id="section-usage" data-find="usage time spent history" aria-labelledby="h-usage">
           <header class="section-head">
             <p class="section-num kicker">02 &middot; Activity</p>
             <h1 class="section-title" id="h-usage">Screen time</h1>
@@ -347,7 +336,7 @@
 
             <div class="group-body">
               <div class="field">
-                <div class="switch-row is-master">
+                <div class="switch-row is-master" data-find="usage tracking">
                   <div class="switch-label">
                     <span class="label">Measure my screen time</span>
                     <span class="description">Time per site and per hour, so the report below has something to show. Only the tab you are looking at counts, and the clock stops when you switch to another app or lock the screen.</span>
@@ -425,14 +414,14 @@
             </p>
           </header>
 
-          <section class="group" id="gambling">
+          <section class="group" id="gambling" data-find="betting bets">
             <div class="group-head">
               <h2 class="group-title">Gambling</h2>
               <p class="group-desc">Casinos, sportsbooks and betting sites, from a list that updates itself.</p>
             </div>
             <div class="group-body">
               <div class="field">
-                <div class="switch-row is-master">
+                <div class="switch-row is-master" data-find="casino sportsbook poker slots lottery">
                   <div class="switch-label">
                     <span class="label">Block gambling &amp; betting sites</span>
                     <span class="description">The same switch as the one in the toolbar popup.</span>
@@ -465,7 +454,7 @@
             </div>
             <div class="group-body">
               <div class="field">
-                <div class="switch-row">
+                <div class="switch-row" data-find="bitcoin fraud">
                   <div class="switch-label">
                     <span class="label">Block crypto &amp; investment scams</span>
                     <span class="description">Known crypto scams, phishing and fraud sites. Updated daily.</span>
@@ -479,7 +468,7 @@
               </div>
 
               <div class="field">
-                <div class="switch-row">
+                <div class="switch-row" data-find="stocks shares investing cryptocurrency">
                   <div class="switch-label">
                     <span class="label">Block trading &amp; exchange sites</span>
                     <span class="description">Legitimate exchanges and trading platforms — Coinbase, Robinhood, forex and the like — for staying away from speculative trading.</span>
@@ -492,7 +481,7 @@
               </div>
 
               <div class="field">
-                <div class="switch-row">
+                <div class="switch-row" data-find="pyramid scheme">
                   <div class="switch-label">
                     <span class="label">Block MLM / multi-level marketing sites</span>
                     <span class="description">Recruitment-based schemes where most participants lose money, often paired with unproven health claims.</span>
@@ -516,7 +505,7 @@
             </div>
             <div class="group-body">
               <div class="field">
-                <div class="switch-row">
+                <div class="switch-row" data-find="virus viruses security">
                   <div class="switch-label">
                     <span class="label">Block malware &amp; phishing sites</span>
                     <span class="description">Known phishing, fake-login and malware sites.</span>
@@ -544,7 +533,7 @@
               </div>
 
               <div class="field">
-                <div class="switch-row">
+                <div class="switch-row" data-find="torrents">
                   <div class="switch-label">
                     <span class="label">Block piracy &amp; illegal streaming</span>
                     <span class="description">Torrent, warez and illegal streaming sites — often malware-ridden.</span>
@@ -558,7 +547,7 @@
               </div>
 
               <div class="field">
-                <div class="switch-row">
+                <div class="switch-row" data-find="mining">
                   <div class="switch-label">
                     <span class="label">Block cryptojacking / hidden miners</span>
                     <span class="description">Sites that secretly use your device to mine crypto, draining the battery and slowing everything down.</span>
@@ -572,7 +561,7 @@
               </div>
 
               <div class="field">
-                <div class="switch-row">
+                <div class="switch-row" data-find="slop">
                   <div class="switch-label">
                     <span class="label">Block AI content farms / spam sites</span>
                     <span class="description">Mass-produced AI spam articles, fake reviews and content farms cluttering search results.</span>
@@ -599,7 +588,7 @@
               </div>
 
               <div class="field">
-                <div class="switch-row">
+                <div class="switch-row" data-find="hookups">
                   <div class="switch-label">
                     <span class="label">Block dating sites</span>
                     <span class="description">Mainstream and hookup dating sites — Tinder, Bumble, Match, Grindr, Ashley Madison and similar — for shared or younger-user browsers, or your own focus.</span>
@@ -739,7 +728,7 @@
             </div>
           </section>
 
-          <section class="group" id="blocked-sites">
+          <section class="group" id="blocked-sites" data-find="blacklist blocklist website domain url address add ban custom import export">
             <div class="group-head">
               <h2 class="group-title">Blocked sites</h2>
               <p class="group-desc">
@@ -790,7 +779,7 @@
             </div>
           </section>
 
-          <section class="group" id="allowlist">
+          <section class="group" id="allowlist" data-find="whitelist exception exclude unblock website domain import export">
             <div class="group-head">
               <h2 class="group-title">Allowlist</h2>
               <p class="group-desc">
@@ -853,7 +842,7 @@
             </div>
             <div class="group-body">
               <div class="field">
-                <div class="switch-row is-master">
+                <div class="switch-row is-master" data-find="adblock adblocker advert adverts advertising sponsored">
                   <div class="switch-label">
                     <span class="label">Block ads</span>
                     <span class="description">Blocks ad networks, skips YouTube ads, hides Facebook sponsored posts, clears &ldquo;disable your ad blocker&rdquo; messages, and tidies up the empty gaps left behind.</span>
@@ -1004,7 +993,7 @@
             </div>
             <div class="group-body">
               <div class="field">
-                <div class="switch-row is-master">
+                <div class="switch-row is-master" data-find="sticky floating player corner">
                   <div class="switch-label">
                     <span class="label">Stop videos following you</span>
                     <span class="description">Puts a floating player back where the site first put it — still there, still playing if it was, just no longer in the way.</span>
@@ -1075,7 +1064,7 @@
             </div>
             <div class="group-body">
               <div class="field">
-                <div class="switch-row is-master">
+                <div class="switch-row is-master" data-find="swearing swear curse cursing profanity censor">
                   <div class="switch-label">
                     <span class="label">Bad Language Filter</span>
                     <span class="description">The same switch as the one in the toolbar popup.</span>
@@ -1087,7 +1076,7 @@
                 </div>
               </div>
 
-              <div class="field">
+              <div class="field" data-find="censor asterisks blanks funny">
                 <h3 class="field-title" id="replacement-style-title">Replacement style</h3>
                 <div class="radio-group" role="radiogroup" aria-labelledby="replacement-style-title">
                   <label class="radio">
@@ -1141,7 +1130,7 @@
             </div>
             <div class="group-body">
               <div class="field">
-                <div class="switch-row is-master">
+                <div class="switch-row is-master" data-find="insults hate trolls abuse">
                   <div class="switch-label">
                     <span class="label">Toxic Comment Hider</span>
                     <span class="description">The same switch as the one in the toolbar popup.</span>
@@ -1247,7 +1236,7 @@
             </div>
             <div class="group-body">
               <div class="field">
-                <div class="switch-row is-master">
+                <div class="switch-row is-master" data-find="manipulative tricks">
                   <div class="switch-label">
                     <span class="label">Dark Pattern Blocker</span>
                     <span class="description">Master switch for everything below.</span>
@@ -1283,7 +1272,7 @@
 
               <div class="field">
                 <h3 class="field-title">What to clean up</h3>
-                <div class="switch-row">
+                <div class="switch-row" data-find="timer urgency">
                   <div class="switch-label"><span class="label">Fake countdowns and deadlines</span><span class="description">Hide &ldquo;offer ends in…&rdquo; timers, and catch the ones that restart, or a sale that &ldquo;ends today&rdquo; every day.</span></div>
                   <label class="switch"><input type="checkbox" id="dark-pattern-timers-toggle" /><span class="slider"></span></label>
                 </div>
@@ -1295,11 +1284,11 @@
                   <div class="switch-label"><span class="label">Pre-ticked checkboxes</span><span class="description">Flag opt-ins that were checked for you.</span></div>
                   <label class="switch"><input type="checkbox" id="dark-pattern-checkboxes-toggle" /><span class="slider"></span></label>
                 </div>
-                <div class="switch-row">
+                <div class="switch-row" data-find="gdpr consent">
                   <div class="switch-label"><span class="label">Cookie banner fixer</span><span class="description">Tidy intrusive cookie-consent walls.</span></div>
                   <label class="switch"><input type="checkbox" id="dark-pattern-cookies-toggle" /><span class="slider"></span></label>
                 </div>
-                <div class="switch-row">
+                <div class="switch-row" data-find="gdpr consent decline refuse">
                   <div class="switch-label">
                     <span class="label">Auto-reject non-essential cookies</span>
                     <span class="description">Rejects non-essential cookies on sites Sieve recognises, and falls back to simplifying the banner on sites it doesn&rsquo;t.</span>
@@ -1312,7 +1301,7 @@
                   <div class="switch-label"><span class="label">Fake scarcity messages</span><span class="description">Dim &ldquo;Only 2 left!&rdquo; when the number never moves, jumps about, or is the same on every product.</span></div>
                   <label class="switch"><input type="checkbox" id="dark-pattern-scarcity-toggle" /><span class="slider"></span></label>
                 </div>
-                <div class="switch-row">
+                <div class="switch-row" data-find="subscription reminder renewal">
                   <div class="switch-label"><span class="label">Free trials that turn into payments</span><span class="description">Say what a free trial will cost when it ends and the day it starts charging, and offer to remind you two days before. Reminders you set stay even if you switch this off.</span></div>
                   <label class="switch"><input type="checkbox" id="dark-pattern-trials-toggle" /><span class="slider"></span></label>
                 </div>
@@ -1322,7 +1311,7 @@
                 </div>
               </div>
 
-              <div class="field">
+              <div class="field" data-find="forget clear delete history data memory">
                 <h3 class="field-title">What Sieve remembers</h3>
                 <p class="hint">
                   To tell a fake countdown from a real one, Sieve writes down what a page claimed &mdash;
@@ -1349,7 +1338,7 @@
             </div>
             <div class="group-body">
               <div class="field">
-                <div class="switch-row is-master">
+                <div class="switch-row is-master" data-find="popunder redirect new tabs windows">
                   <div class="switch-label">
                     <span class="label">Popup &amp; Click Hijack Blocker</span>
                     <span class="description">Blocks by default and asks before a new tab opens. To always allow one site, or to open something it stopped, use the toolbar popup while you are on that site.</span>
@@ -1374,7 +1363,7 @@
             </div>
             <div class="group-body">
               <div class="field">
-                <div class="switch-row is-master">
+                <div class="switch-row is-master" data-find="google bing duckduckgo results">
                   <div class="switch-label">
                     <span class="label">Search Result Filter</span>
                     <span class="description">Hidden results are counted, with a link to show them, unless you hide the count below.</span>
@@ -1413,7 +1402,7 @@
                 <ul id="search-filter-list" class="domain-list sf-rules"></ul>
               </div>
 
-              <div class="field">
+              <div class="field" data-find="subscribe import filter list ublacklist">
                 <h3 class="field-title">Subscribed lists</h3>
                 <p class="hint">
                   Lists other people keep, or your own, checked for changes once a day. Paste the
@@ -1431,7 +1420,7 @@
                 <ul id="sf-sub-list" class="domain-list sf-rules sf-subs"></ul>
               </div>
 
-              <div class="field">
+              <div class="field" data-find="colors highlighting palette">
                 <h3 class="field-title">Highlight colours</h3>
                 <p class="hint">
                   Each colour is used as a soft tint and an edge, so it reads the same on a light or
@@ -1513,7 +1502,7 @@
             </div>
             <div class="group-body">
               <div class="field">
-                <div class="switch-row is-master">
+                <div class="switch-row is-master" data-find="time limit daily limit infinite scroll social media">
                   <div class="switch-label">
                     <span class="label">Doomscroll Stopper</span>
                     <span class="description">The same switch as the one in the toolbar popup.</span>
@@ -1531,7 +1520,7 @@
               </div>
 
               <div class="field">
-                <div class="switch-row">
+                <div class="switch-row" data-find="timer clock remaining">
                   <div class="switch-label">
                     <span class="label">Show a countdown</span>
                     <span class="description">
@@ -1567,7 +1556,7 @@
                 </div>
               </div>
 
-              <div class="field">
+              <div class="field" data-find="custom time limit">
                 <h3 class="field-title">Add your own site</h3>
                 <p class="hint">
                   Any site with a feed you lose time to. It gets its own daily limit and the same
@@ -1592,7 +1581,7 @@
             <p class="section-desc">Lock your settings against impulse changes — yours, or anyone else&rsquo;s.</p>
           </header>
 
-          <section class="group" id="guardian-card">
+          <section class="group" id="guardian-card" data-find="password passcode protect tamper">
             <div class="group-head">
               <h2 class="group-title">Guardian Lock <span class="badge" id="guardian-status">Off</span></h2>
               <p class="group-desc">
@@ -1602,7 +1591,7 @@
               </p>
             </div>
             <div class="group-body">
-              <div class="field" id="guardian-setup">
+              <div class="field" id="guardian-setup" data-find="password passcode">
                 <h3 class="field-title">Set a PIN</h3>
                 <p class="hint">Four characters or more — numbers, letters, or whole sentences.</p>
                 <div class="pin-grid">
@@ -1676,7 +1665,7 @@
             </div>
           </section>
 
-          <section class="group" id="cooloff-card">
+          <section class="group" id="cooloff-card" data-find="cooldown delay waiting period">
             <div class="group-head">
               <h2 class="group-title">Cool-off <span class="badge" id="cooloff-badge">Off</span></h2>
               <p class="group-desc">
@@ -1712,7 +1701,7 @@
             </div>
           </section>
 
-          <section class="group" id="seal-card">
+          <section class="group" id="seal-card" data-find="commitment authenticator witness partner freeze">
             <div class="group-head">
               <h2 class="group-title">Seal <span class="badge" id="seal-badge">Off</span></h2>
               <p class="group-desc">
@@ -1834,7 +1823,7 @@
             </div>
           </section>
 
-          <section class="group" id="desktop-guard-card">
+          <section class="group" id="desktop-guard-card" data-find="uninstall uninstalling removing disabling windows linux">
             <div class="group-head">
               <h2 class="group-title">Extension Guard <span class="badge badge-new">New</span></h2>
               <p class="group-desc">
@@ -1877,7 +1866,7 @@
             </div>
             <div class="group-body">
               <div class="field">
-                <div class="switch-row">
+                <div class="switch-row" data-find="bitly tinyurl expand unshorten">
                   <div class="switch-label">
                     <span class="label">Check links behind URL shorteners</span>
                     <span class="description">Reveals what is really behind a shortened link and checks it against your protections before you get there.</span>
@@ -1891,7 +1880,7 @@
             </div>
           </section>
 
-          <section class="group" id="appearance-card">
+          <section class="group" id="appearance-card" data-find="dark mode light mode night colour color look">
             <div class="group-head">
               <h2 class="group-title">Appearance</h2>
               <p class="group-desc">
@@ -1900,7 +1889,7 @@
               </p>
             </div>
             <div class="group-body">
-              <div class="field">
+              <div class="field" data-find="dark mode light mode night">
                 <h3 class="field-title" id="ui-theme-title">Theme</h3>
                 <!-- Each tile is this settings page in miniature, drawn in its
                      own fixed palette (see .theme-mini in options.css). The
@@ -1950,7 +1939,7 @@
                    draws it. The switch shows whether it is on now, and is
                    there all year: on to have it sooner, off to skip it. -->
               <div class="field" id="christmas-field">
-                <div class="switch-row">
+                <div class="switch-row" data-find="snow lights holiday">
                   <div class="switch-label">
                     <span class="label">Christmas</span>
                     <span class="description">Snow settles on the lines and lights hang along the top of the toolbar popup, the blocked page and these settings. It comes on by itself on 1 December and packs itself away on 2 January. Switch it on to have it sooner, or off to skip it this year.</span>
@@ -1977,7 +1966,7 @@
             <p class="section-desc">Sieve blocks it. Supporter helps you stay stopped. One payment, yours to keep &mdash; everything else in Sieve stays free.</p>
           </header>
 
-          <section class="group" id="pro-card">
+          <section class="group" id="pro-card" data-find="license key activate purchase price pay pro premium upgrade">
             <div class="group-head">
               <h2 class="group-title">Your licence <span class="badge" id="pro-badge">Free</span></h2>
               <p class="group-desc">
@@ -2183,7 +2172,7 @@
         </section>
 
         <!-- =============================== About =============================== -->
-        <section class="section" id="section-about" aria-labelledby="h-about">
+        <section class="section" id="section-about" data-find="contact developer github source code donate coffee" aria-labelledby="h-about">
           <header class="section-head">
             <p class="section-num kicker">About</p>
             <h1 class="section-title" id="h-about">Why I made Sieve</h1>
@@ -2237,6 +2226,41 @@
       </main>
     </div>
 
+    <!-- The finder: a sheet over the page with one line to type in and every
+         setting behind it. Filled in and driven by options/finder.js, which
+         reads what it searches off this page; a name people use that the page
+         doesn't ("whitelist", "dark mode") is a data-find on the element. -->
+    <dialog class="finder" id="finder" aria-label="Find a setting">
+      <div class="finder-sheet">
+        <div class="finder-line">
+          <input
+            id="finder-input"
+            class="finder-input"
+            type="text"
+            placeholder="Find a setting"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            enterkeyhint="go"
+            role="combobox"
+            aria-label="Find a setting"
+            aria-expanded="true"
+            aria-controls="finder-results"
+            aria-autocomplete="list"
+          />
+          <button class="finder-close" id="finder-close" type="button" aria-label="Close"><kbd aria-hidden="true">Esc</kbd></button>
+        </div>
+        <p class="finder-note kicker" id="finder-note"></p>
+        <ul class="finder-results" id="finder-results" role="listbox" aria-label="Matching settings"></ul>
+        <p class="finder-foot" aria-hidden="true">
+          <span><kbd>&uarr;</kbd><kbd>&darr;</kbd> move</span>
+          <span><kbd>Enter</kbd> go there</span>
+          <span id="finder-flip"><kbd>Space</kbd> then flips the switch</span>
+        </p>
+        <p class="sr-only" id="finder-status" role="status"></p>
+      </div>
+    </dialog>
+
     <script src="../common/changelog.js"></script>
     <script src="../common/guardian.js"></script>
     <script src="../common/doomscroll-sites.js"></script>
@@ -2259,6 +2283,7 @@
     <script src="../common/keyword-pattern.js"></script>
     <script src="../common/search-filter.js"></script>
     <script src="../common/toxic-model-cache.js"></script>
+    <script src="finder.js"></script>
     <script src="options.js"></script>
   </body>
 </html>

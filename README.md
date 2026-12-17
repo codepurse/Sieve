@@ -49,6 +49,7 @@ tracking, nothing leaves your browser.
 - **Seal** — lock your protection until a date (a week, 30 or 90 days, a year). Until then nothing that weakens it can be changed, not with the PIN and not after a cool-off. The only way out early is held by a **witness** — someone you trust scans a QR code into their authenticator app, and you ask them for the six digits it shows (standard TOTP, no server; eight hashed recovery codes for a lost phone; five wrong codes lock entry for a while) — or, for someone with nobody to ask, by an emergency key shown once and stored only as a hash. Extending is always allowed, shortening never. Like BlockNSFW's Pact.
 - **Protection Dashboard** — a today/this-week breakdown of everything Sieve blocked for you, including an **Ads** section counting ad-network requests, the YouTube and Facebook ads removed, the ad-blocker walls cleared and the empty ad slots hidden. Only running totals are stored — never which site or which ad network. The request counter reads back which of Sieve's own block rules fired, which Chrome allows and Firefox does not, so they stay at zero on Firefox while the blocking itself is unaffected.
 - **Usage Insights** — an opt-in screen-time report: total time, a per-day and per-hour curve, and which sites took it. Only the tab you are looking at counts, the clock stops when you step away, and the record never leaves your device (7/30/90-day retention, clearable at any time).
+- **Find a setting** — `Ctrl K` (`⌘K` on a Mac) or `/` anywhere in Settings opens a search over every switch, list and section; the toolbar popup opens it too. It finds a setting by its name, by what its description says ("tinder" finds *Block dating sites*), by the name you know it by ("whitelist" finds *Allowlist*) and through a typo, shows whether each switch is on, and takes you to it. It only ever goes there: the switch still asks for your PIN as usual.
 
 ---
 
@@ -147,7 +148,7 @@ common/       Shared helpers (guardian, stats store, list store, usage store)
 content/      Content scripts (bad language, dark patterns, toxic comments, doomscroll, …)
 data/         Blocklists and word lists (gambling, MLM, profanity, cookie rules, …)
 rules/        declarativeNetRequest rulesets
-options/      Settings page (options.html / .css / .js) + the Usage Insights chart module
+options/      Settings page (options.html / .css / .js), its finder (finder.js) + the Usage Insights chart module
 popup/        Toolbar popup
 pages/        Blocked-site interstitial + onboarding
 offscreen/    Offscreen document for the toxicity model

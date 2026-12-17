@@ -89,6 +89,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("open-settings").addEventListener("click", () => {
     chrome.runtime.openOptionsPage();
   });
+  setupFind();
 
   setupReceipt();
   setupDarkPatterns();
@@ -612,6 +613,43 @@ function setupPreview() {
     }
     parent.postMessage({ type: "sieve:popup-preview", host }, location.origin);
   });
+}
+
+// Find a setting: Settings, with its finder open and the caret in it
+// (options/finder.js). By the button in the footer, or the keys that open it
+// there: Ctrl K, ⌘K or "/".
+function setupFind() {
+  document.getElementById("find-setting").addEventListener("click", openFinder);
+  document.addEventListener("keydown", (e) => {
+    if (e.altKey || e.defaultPrevented) return;
+    const t = e.target;
+    const typing = !!t && (t.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && t.type !== "checkbox"));
+    const combo = (e.ctrlKey || e.metaKey) && !e.shiftKey && String(e.key).toLowerCase() === "k";
+    const slash = e.key === "/" && !e.ctrlKey && !e.metaKey;
+    // A box here is the lock asking for a PIN or a code: the keys are its.
+    if (typing || !(combo || slash)) return;
+    e.preventDefault();
+    openFinder();
+  });
+}
+
+async function openFinder() {
+  const page = chrome.runtime.getURL("options/options.html");
+  try {
+    // Settings already open in a tab: go there rather than open it twice. Only
+    // the hash changes, so the page stays as it was behind the finder.
+    const tabs = await chrome.tabs.query({});
+    const open = tabs.find((tab) => String(tab.url || "").split(/[?#]/)[0] === page);
+    if (open) {
+      await chrome.tabs.update(open.id, { active: true, url: `${page}#find` });
+      if (chrome.windows) await chrome.windows.update(open.windowId, { focused: true });
+    } else {
+      await chrome.tabs.create({ url: `${page}#find` });
+    }
+  } catch {
+    chrome.runtime.openOptionsPage(); // Settings without the finder beats nothing
+  }
+  window.close();
 }
 
 // Name the site the bottom block acts on, so "this page" means something.
