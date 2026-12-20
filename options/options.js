@@ -630,6 +630,8 @@ function optionsDefaults() {
     seenWhatsNewVersion: "",
     // Warden band on the Overview — folded to its one-line bar by the ×
     wardenFolded: false,
+    // On X, the maker's social account, under Warden — folded the same way
+    xNoteFolded: false,
     // The Seal (common/seal.js), and Sieve Pro: the licence (common/pro.js),
     // the urge screen and streaks (pro/streaks.js), and the note about a
     // voice message (pro/voice.js). The urge screen's photo has its own key,
@@ -793,6 +795,9 @@ async function applyStoredSettings(store) {
   // Warden — the pine band at the top of the Overview, and its Product Hunt row.
   setupWarden(store);
   setupWardenLaunch();
+
+  // On X — the maker's social account, under Warden.
+  setupXNote(store);
 
   // Protection Dashboard — today / week stats from the shared stats store.
   await setupDashboard(store);
@@ -3785,6 +3790,35 @@ function setupWarden(store) {
     chrome.storage.local.set({ wardenFolded: false });
   });
   setFolded(!!store.wardenFolded);
+}
+
+// ===========================================================================
+// On X — the maker's social account, under Warden (markup in options.html).
+// ===========================================================================
+
+function setupXNote(store) {
+  const band = document.getElementById("x-note-band");
+  const folded = document.getElementById("x-note-folded");
+  const hideBtn = document.getElementById("x-note-hide");
+  if (!band || !folded || !hideBtn) return;
+
+  // Like Warden: the × folds it to its one-line bar, the bar's "Show" opens it
+  // again, and either way the choice is kept for next time.
+  function setFolded(isFolded) {
+    band.hidden = isFolded;
+    folded.hidden = !isFolded;
+  }
+  hideBtn.addEventListener("click", () => {
+    setFolded(true);
+    folded.focus();
+    chrome.storage.local.set({ xNoteFolded: true });
+  });
+  folded.addEventListener("click", () => {
+    setFolded(false);
+    hideBtn.focus();
+    chrome.storage.local.set({ xNoteFolded: false });
+  });
+  setFolded(!!store.xNoteFolded);
 }
 
 // --- Warden on Product Hunt --------------------------------------------------

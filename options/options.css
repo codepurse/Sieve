@@ -3110,6 +3110,157 @@ html.preload .loading-veil {
   color: var(--band-signal);
 }
 
+/* On X — the maker's social account, under Warden. Paper and ink with a
+   hairline rather than a band: a note from the maker, and green stays for
+   "on" (paper-and-ink rule 1). The words on the left; the link and a line for
+   anyone who stays off X on the right, under the words when it's narrow. */
+.x-note {
+  margin: 16px 0 8px;
+}
+
+.x-note-band {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 17rem;
+  align-items: center;
+  gap: 20px 44px;
+  padding: 26px 36px 24px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-1);
+  animation: fade-in var(--t-view) var(--ease) both;
+}
+
+.x-note-kicker {
+  padding-right: 32px; /* clear of the × */
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.x-note-dot {
+  margin: 0 6px;
+}
+
+.x-note-title {
+  margin-top: 10px;
+  font-family: var(--font-serif);
+  font-size: 26px;
+  font-weight: 400;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.x-note-title em {
+  font-style: italic;
+}
+
+.x-note-text {
+  max-width: 34rem;
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.x-note-aside {
+  margin-top: 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+.x-note-aside a {
+  color: var(--ink-2);
+}
+
+.x-note-hide {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--ink-3);
+  background: none;
+  border: 0;
+  border-radius: var(--r-1);
+  cursor: pointer;
+  transition: color var(--t-press) var(--ease);
+}
+
+.x-note-hide:hover {
+  color: var(--ink);
+}
+
+/* Folded: one line that stays, like Warden's. */
+.x-note-folded {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 20px;
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  background: none;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-1);
+  cursor: pointer;
+}
+
+.x-note-folded-name {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+
+.x-note-folded-line {
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.x-note-folded-show {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.x-note-folded:hover {
+  background: var(--wash);
+}
+
+.x-note-folded:hover .x-note-folded-show {
+  color: var(--ink);
+}
+
+.x-note-band a:focus-visible,
+.x-note-band button:focus-visible,
+.x-note-folded:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+/* The page column's padding grows with the window, so at 800px of column the
+   words would already be squeezed to under 400px beside the button. */
+@container (max-width: 800px) {
+  .x-note-band {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 24px;
+  }
+}
+
 /* Narrower: the words need the width more than the plates do, so the plates
    shrink first, then go. */
 @container (max-width: 860px) {
