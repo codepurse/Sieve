@@ -4,7 +4,8 @@
 //
 //   node --test test/
 //
-// Pinned here: it sits under Warden, before the dashboard; it links to
+// Pinned here: it is second on the Overview, under the Christmas note and
+// above Warden, with the gaps for either neighbour; it links to
 // @madebyalfon in a new tab and tells anyone who stays off X that every update
 // is in the release notes too; it asks for nothing else; it is paper and ink,
 // never green; and its × folds it to a one-line bar that is remembered.
@@ -19,7 +20,7 @@ const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), "utf8")
 const HTML = read("options/options.html");
 const CSS = read("options/options.css");
 const JS = read("options/options.js");
-const NOTE = HTML.slice(HTML.indexOf('<section class="x-note" id="x-note"'), HTML.indexOf('<div class="dashboard">'));
+const NOTE = HTML.slice(HTML.indexOf('<section class="x-note" id="x-note"'), HTML.indexOf('<section class="warden" id="warden"'));
 
 function element(extra = {}) {
   const handlers = {};
@@ -52,11 +53,18 @@ function run(store = {}) {
   return { els, saved };
 }
 
-test("On X comes after Warden and before the dashboard", () => {
-  const warden = HTML.indexOf('<section class="warden" id="warden"');
+test("On X is second: under the Christmas note, above Warden", () => {
+  const holiday = HTML.indexOf('<section class="holiday" id="holiday"');
   const note = HTML.indexOf('<section class="x-note" id="x-note"');
-  const dashboard = HTML.indexOf('<div class="dashboard">');
-  assert.ok(warden > 0 && note > warden && dashboard > note);
+  const warden = HTML.indexOf('<section class="warden" id="warden"');
+  assert.ok(holiday > 0 && note > holiday && warden > note);
+  // Nothing else between the note and it, or between it and Warden.
+  assert.doesNotMatch(HTML.slice(holiday, note), /<section class="(?!holiday)/);
+  assert.doesNotMatch(HTML.slice(note + 1, warden), /<section class="(?!x-note)/);
+  // First under the heading once the note has gone, it keeps Warden's gap;
+  // beside the note and Warden, the smaller one.
+  assert.match(CSS, /\.x-note \{\n  margin: 28px 0 8px;\n\}/);
+  assert.match(CSS, /\.holiday \+ \.x-note,\n\.x-note \+ \.warden \{\n  margin-top: 16px;\n\}/);
 });
 
 test("it links to @madebyalfon in a new tab, and says the release notes have every update too", () => {

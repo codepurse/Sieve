@@ -14,6 +14,14 @@
 
 const SIEVE_CHANGELOG = [
   {
+    version: "1.6.3",
+    date: "December 2026",
+    items: [
+      "Find any setting: press Ctrl K (⌘K on a Mac) or / in Settings, or the magnifier at the foot of the toolbar popup. Type what it does, its section, or the name you know it by (“whitelist”, “dark mode”), even with a typo, and it takes you to the setting with its switch ready. It only takes you there: a switch behind your PIN still asks for it.",
+      "I’m on X now, @madebyalfon: a short note near the top of the Overview, under the Christmas note. I’ll post how Sieve is built, what’s coming next, and fixes as they ship, and you can tell me what to build. Not on X? Every update is here in the release notes too. The × folds it to one line.",
+    ],
+  },
+  {
     version: "1.6.2",
     date: "November 2026",
     items: [

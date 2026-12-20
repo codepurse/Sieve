@@ -3110,12 +3110,20 @@ html.preload .loading-veil {
   color: var(--band-signal);
 }
 
-/* On X — the maker's social account, under Warden. Paper and ink with a
+/* On X — the maker's social account, second on the Overview: under the
+   Christmas note while it's there, above Warden. Paper and ink with a
    hairline rather than a band: a note from the maker, and green stays for
    "on" (paper-and-ink rule 1). The words on the left; the link and a line for
-   anyone who stays off X on the right, under the words when it's narrow. */
+   anyone who stays off X on the right, under the words when it's narrow.
+   First under the heading it keeps Warden's gap; between the note and Warden,
+   the smaller one. */
 .x-note {
-  margin: 16px 0 8px;
+  margin: 28px 0 8px;
+}
+
+.holiday + .x-note,
+.x-note + .warden {
+  margin-top: 16px;
 }
 
 .x-note-band {

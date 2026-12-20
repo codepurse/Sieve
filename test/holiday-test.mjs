@@ -20,7 +20,7 @@ const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), "utf8")
 
 const HTML = read("options/options.html");
 const JS = read("options/options.js");
-const NOTE = HTML.slice(HTML.indexOf('<section class="holiday" id="holiday"'), HTML.indexOf('<section class="warden" id="warden"'));
+const NOTE = HTML.slice(HTML.indexOf('<section class="holiday" id="holiday"'), HTML.indexOf('<section class="x-note" id="x-note"'));
 
 // A stand-in for the few elements setupHoliday touches.
 function element(extra = {}) {

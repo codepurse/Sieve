@@ -207,6 +207,37 @@
             </button>
           </section>
 
+          <!-- On X — the maker's first social account, @madebyalfon, made in
+               December 2026. Second on the Overview, as the maker asked: under
+               the Christmas note while it's there, and above Warden (so first,
+               under the heading, once the note has gone). Paper and ink with a hairline, not a
+               band: a note from the maker, not a Sieve setting, and green stays
+               for "on". One link to the profile, and a plain line for anyone
+               who stays off X: every update is in the release notes too. The ×
+               folds it to a one-line bar, and the choice is kept (options.js →
+               setupXNote()). -->
+          <section class="x-note" id="x-note" aria-labelledby="x-note-title">
+            <div class="x-note-band" id="x-note-band">
+              <div class="x-note-copy">
+                <p class="x-note-kicker">On X <span aria-hidden="true" class="x-note-dot">&middot;</span> from the maker</p>
+                <h2 class="x-note-title" id="x-note-title">I&rsquo;m on X now. <em>Come say hi.</em></h2>
+                <p class="x-note-text">I&rsquo;ve made my first social account. I&rsquo;ll post how Sieve is built, what&rsquo;s coming next, and fixes as they ship. You can tell me what to build, too.</p>
+              </div>
+              <div class="x-note-actions">
+                <a class="btn btn-primary x-note-follow" id="x-note-follow" href="https://x.com/madebyalfon" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>Follow @madebyalfon</a>
+                <p class="x-note-aside">Not on X? Every update is in the <a href="../pages/release-notes.html" target="_blank" rel="noopener">release notes</a> too.</p>
+              </div>
+              <button class="x-note-hide" id="x-note-hide" type="button" aria-label="Hide this message" aria-controls="x-note-band">
+                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+              </button>
+            </div>
+            <button class="x-note-folded" id="x-note-folded" type="button" aria-controls="x-note-band" hidden>
+              <span class="x-note-folded-name">On X</span>
+              <span class="x-note-folded-line">@madebyalfon &middot; how Sieve is built, and what&rsquo;s next</span>
+              <span class="x-note-folded-show">Show</span>
+            </button>
+          </section>
+
           <!-- Warden — a note about the maker's other product, set as its own
                pine band so it reads as a separate thing, not a Sieve setting.
                Design "Beta 2 · Seven layers" from the Warden banner canvas:
@@ -293,35 +324,6 @@
               <span class="warden-folded-name">Warden</span>
               <span class="warden-folded-line" id="warden-folded-line">Open beta &middot; nothing gets through all seven</span>
               <span class="warden-folded-show">Show</span>
-            </button>
-          </section>
-
-          <!-- On X — the maker's first social account, @madebyalfon, made in
-               December 2026, under Warden. Paper and ink with a hairline, not a
-               band: a note from the maker, not a Sieve setting, and green stays
-               for "on". One link to the profile, and a plain line for anyone
-               who stays off X: every update is in the release notes too. The ×
-               folds it to a one-line bar, and the choice is kept (options.js →
-               setupXNote()). -->
-          <section class="x-note" id="x-note" aria-labelledby="x-note-title">
-            <div class="x-note-band" id="x-note-band">
-              <div class="x-note-copy">
-                <p class="x-note-kicker">On X <span aria-hidden="true" class="x-note-dot">&middot;</span> from the maker</p>
-                <h2 class="x-note-title" id="x-note-title">I&rsquo;m on X now. <em>Come say hi.</em></h2>
-                <p class="x-note-text">I&rsquo;ve made my first social account. I&rsquo;ll post how Sieve is built, what&rsquo;s coming next, and fixes as they ship. You can tell me what to build, too.</p>
-              </div>
-              <div class="x-note-actions">
-                <a class="btn btn-primary x-note-follow" id="x-note-follow" href="https://x.com/madebyalfon" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>Follow @madebyalfon</a>
-                <p class="x-note-aside">Not on X? Every update is in the <a href="../pages/release-notes.html" target="_blank" rel="noopener">release notes</a> too.</p>
-              </div>
-              <button class="x-note-hide" id="x-note-hide" type="button" aria-label="Hide this message" aria-controls="x-note-band">
-                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
-              </button>
-            </div>
-            <button class="x-note-folded" id="x-note-folded" type="button" aria-controls="x-note-band" hidden>
-              <span class="x-note-folded-name">On X</span>
-              <span class="x-note-folded-line">@madebyalfon &middot; how Sieve is built, and what&rsquo;s next</span>
-              <span class="x-note-folded-show">Show</span>
             </button>
           </section>
 
