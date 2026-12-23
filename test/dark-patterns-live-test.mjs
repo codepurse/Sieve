@@ -130,6 +130,14 @@ test("the Bad Language Filter leaves an allowlisted site's words alone", needsCh
   const r = await runPage(
     `<!doctype html><meta charset="utf-8"><body>${FAKE_CHROME({ allowlist: ["127.0.0.1"] })}
 <p id="p">What the hell is this</p>
+<script>{ // as strict as Firefox, which refuses it when it is not called on window
+  "use strict";
+  const real = window.requestIdleCallback;
+  window.requestIdleCallback = new Proxy(real, { apply(fn, on, args) {
+    if (on !== window) throw new TypeError("requestIdleCallback called on something that is not window");
+    return Reflect.apply(fn, window, args);
+  } });
+}</script>
 <script src="/__bundle.js?common/keyword-pattern.js,content/bad-language.js"></script>
 <script>(async () => {
   const words = () => document.getElementById("p").textContent;

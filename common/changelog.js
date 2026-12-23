@@ -14,6 +14,26 @@
 
 const SIEVE_CHANGELOG = [
   {
+    version: "1.6.4",
+    date: "December 2026",
+    items: [
+      "This update comes from a check of the whole of Sieve, from the lists to the locks, and nearly all of it is fixes. Nothing has moved, and your settings stay as they are.",
+      "Your browser starts lighter. Sieve was writing all its block rules again at every start, even when nothing had changed: about half a minute of work in the background on the computer it was measured on, and now next to none. Switching many blockers on at once is about three times as fast.",
+      "Fixed: if you close your browser every day, the scam, malware, phishing and gambling lists could go without an update. Sieve now goes by how old each list is, so they catch up the next time you open it.",
+      "Fixed: one address in your Blocked sites with an accent or another alphabet in it, such as “example.com/café”, could stop the sites added after it from being blocked. Those addresses now work, and one the browser won't take no longer holds up the others. Two sites added quickly are both kept, too.",
+      "A firmer PIN. Changing it always takes the current one, and five wrong tries in a row lock entry for 5 minutes, then 10, then 15. Taking a word off your Bad Language or comment list, and making the Toxic Comment Hider gentler, now ask for it like every other change that lowers your protection.",
+      "If you are waiting out a cool-off: a wait now names exactly what it is for, such as the one site you asked to remove. A wait started before this update has to be asked for again if it was for removing a blocked site, allowing a site from Settings, raising a Doomscroll limit, a gentler Dark Pattern Blocker, or a shorter cool-off or access code. A wait to switch a blocker off, or one started on the blocked page, carries on.",
+      "The pause screen's PIN box takes spaces and arrow keys, and works on older http sites. The 15 minutes a PIN gives you, and a snooze, now last when you reload the page or open the site in another tab.",
+      "A site on your Allowlist is now left alone by the Bad Language Filter, the Dark Pattern Blocker, the Popup & Click Hijack Blocker and the Search Result Filter as well, not only by the site blockers. Changes to it, and most switches, take effect on pages you already have open.",
+      "Fixed: a website could switch the Popup & Click Hijack Blocker off for itself, and a short link such as bit.ly could open before Sieve had finished checking where it led. Sieve now waits for the answer, for three seconds at most.",
+      "Fixed, in Firefox: the Bad Language Filter and the Toxic Comment Hider's word list did not read what was on a page when it opened, so most of it went unfiltered. Now they do.",
+      "Fewer false alarms: ordinary buttons, exam and quiz timers, and prices are no longer taken for tricks or bad language, and nothing is changed in text you are writing.",
+      "Usage Insights never counts private windows now, as it always said, and it keeps counting while you watch a film without touching the mouse.",
+      "Sieve Supporter: an office or hotel network that blocks the licence check can no longer make a good key look like a bad one.",
+      "The privacy policy now says more about what Sieve looks up and keeps, above all how short links are checked. Nothing new is sent anywhere.",
+    ],
+  },
+  {
     version: "1.6.3",
     date: "December 2026",
     items: [

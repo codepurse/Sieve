@@ -187,13 +187,18 @@ async function open(comments, { store = {}, model = 0 } = {}) {
     held.push({ id: ++seq, fn });
     return seq;
   };
+  let itsWindow;
   const window = {
     console,
     location: { hostname: "www.youtube.com" },
     Node: { ELEMENT_NODE: 1 },
     NodeFilter: { SHOW_TEXT: 4 },
     addEventListener() {},
-    requestIdleCallback: hold,
+    // As strict as Firefox, which refuses it when it is not called on window.
+    requestIdleCallback(fn) {
+      if (this !== itsWindow) throw new TypeError("'requestIdleCallback' called on an object that does not implement interface Window.");
+      return hold(fn);
+    },
     setTimeout: hold,
     clearTimeout: (id) => (held = held.filter((h) => h.id !== id)),
     MutationObserver: class {
@@ -257,6 +262,7 @@ async function open(comments, { store = {}, model = 0 } = {}) {
   };
   window.window = window;
   vm.createContext(window);
+  itsWindow = vm.runInContext("window", window); // what the scripts see as window
   for (const src of SOURCES) vm.runInContext(src, window);
   await page.flush();
   return page;

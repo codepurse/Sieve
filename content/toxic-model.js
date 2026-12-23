@@ -71,7 +71,7 @@
       scanScheduled = false;
       registerCandidates();
     };
-    if (window.requestIdleCallback) requestIdleCallback(cb, { timeout: 1000 });
+    if (window.requestIdleCallback) window.requestIdleCallback(cb, { timeout: 1000 });
     else setTimeout(cb, 200);
   }
 

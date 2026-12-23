@@ -390,8 +390,11 @@
   // ----------------------------------------------------------------------------
   // Idle-batched work queue — keeps scanning off the critical path.
   // ----------------------------------------------------------------------------
-  const ric =
-    window.requestIdleCallback || ((cb) => setTimeout(() => cb({ timeRemaining: () => 16 }), 0));
+  // Called ON window: Firefox refuses it from a variable of its own ("does not
+  // implement interface Window"), and then nothing here was ever scanned.
+  const ric = window.requestIdleCallback
+    ? (cb) => window.requestIdleCallback(cb)
+    : (cb) => setTimeout(() => cb({ timeRemaining: () => 16 }), 0);
   const queue = [];
   let queued = new WeakSet(); // replaced by teardown(), so a rescan sees every comment
   let flushScheduled = false;

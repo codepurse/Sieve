@@ -248,8 +248,12 @@
   // thousands of text nodes. Mirror profanity-filter.js: collect the nodes, then
   // mask them in requestIdleCallback slices so the page is never blocked by one
   // long task on load.
-  const ric =
-    window.requestIdleCallback || ((cb) => setTimeout(() => cb({ timeRemaining: () => 16 }), 0));
+  //
+  // Called ON window: Firefox refuses it from a variable of its own ("does not
+  // implement interface Window"), and then nothing here was ever scanned.
+  const ric = window.requestIdleCallback
+    ? (cb) => window.requestIdleCallback(cb)
+    : (cb) => setTimeout(() => cb({ timeRemaining: () => 16 }), 0);
 
   // A CURSOR, not shift(). The queue holds every text node in the document, and
   // V8 only keeps its cheap left-trim for shift() while the array is small —
