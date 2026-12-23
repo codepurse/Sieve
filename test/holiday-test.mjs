@@ -73,8 +73,8 @@ test("the note leads the Overview, above the Warden band", () => {
   const warden = overview.indexOf('<section class="warden" id="warden"');
   assert.ok(holiday > 0 && warden > holiday, "first the note, then Warden");
   assert.ok(overview.indexOf("</header>") < holiday, "under the section's heading");
-  assert.match(JS, /setupHoliday\(\);[\s\S]{0,200}setupWarden\(store\);/, "set up beside Warden, after setupPro");
-  assert.ok(JS.indexOf("setupPro(store);") < JS.indexOf("setupHoliday();"), "after setupPro, which may remove the Supporter page");
+  assert.match(JS, /part\(setupHoliday\);[\s\S]{0,200}part\(setupWarden, store\);/, "set up beside Warden, after setupPro");
+  assert.ok(JS.indexOf("part(setupPro, store);") < JS.indexOf("part(setupHoliday);"), "after setupPro, which may remove the Supporter page");
 });
 
 test("it says hello, thank you, and that every protection stays free", () => {

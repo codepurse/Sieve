@@ -80,7 +80,7 @@
     if (re !== undefined) return re;
     const source = "^" + rulePath.replace(REGEX_SPECIALS, "\\$&").replace(/\*/g, ".*");
     try {
-      re = new RegExp(source);
+      re = new RegExp(source, "i"); // rules are kept in lower case; addresses are not
     } catch (_) {
       re = null;
     }
@@ -157,10 +157,19 @@
     // on every site would be ruinous. Here there is one hostname per result
     // to test, and hostMatches() already reads a leading dot as an ending.
     if (compiled.kind === "wildcard" || compiled.kind === "tld") {
-      return { pattern, source, color, kind: "wildcard", ...parseWildcard(pattern) };
+      return { pattern, source, color, kind: "wildcard", ...(asciiParts(pattern) || parseWildcard(pattern)) };
     }
     if (compiled.regex) return { pattern, source, color, kind: compiled.kind, regex: compiled.regex };
     return null;
+  }
+
+  // "münchen.de/café" as the browser spells it, "xn--mnchen-3ya.de/caf%C3%A9",
+  // because that is what the result's own address says. Null for a pattern that
+  // is plain already.
+  function asciiParts(pattern) {
+    if (!/[^\x00-\x7f]/.test(pattern)) return null;
+    const { kind, host, tld, path } = KeywordPattern.parseListEntry(pattern);
+    return kind === "tld" ? { host: "." + tld, path: "" } : { host, path };
   }
 
   function ruleMatches(rule, url, host, path, title) {

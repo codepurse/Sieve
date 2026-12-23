@@ -1,14 +1,20 @@
 // test/popup-hijack-forgery-test.mjs
-// Sieve — the Popup & Click Hijack Blocker's two halves talk over
-// window.postMessage, and THE PAGE CAN SEND AND READ EVERY MESSAGE. Both halves
-// live in the same window, so `event.source === window` is true for the page
-// too, and any token they tried to exchange would be readable by a page
-// listening on that same window. There is no fix for that at this layer.
+// Sieve — the Popup & Click Hijack Blocker's two halves live in the page's own
+// window, one of them in the page's own world, and a hostile page will try to
+// speak for either.
 //
-// So the rule is: nothing crossing that channel may change stored state. This
-// pins it. The test forges, from the page, exactly what a hostile site would
-// send — and the site this module exists to stop is precisely the one that
-// would bother.
+// Blocked popups are reported over window.postMessage, and THE PAGE CAN SEND
+// AND READ EVERY MESSAGE there: `event.source === window` is true for it too.
+// So the rule for that channel is that nothing crossing it may change stored
+// state. This pins it. The test forges, from the page, exactly what a hostile
+// site would send — and the site this module exists to stop is precisely the
+// one that would bother.
+//
+// "On" and "off" go the other way, and used to be a postMessage as well, so one
+// line switched the blocker off. They are events now, under a random name the
+// halves agree on before any script of the page's own has run ("On and off" in
+// content/popup-hijack-blocker.js). The test tries to learn it, and to do
+// without it.
 //
 // What used to happen: a single postMessage added the current host to
 // popupHijackWhitelist, permanently exempting the site from the blocker across
@@ -79,6 +85,10 @@ const PAGE = `<!doctype html><meta charset="utf-8"><body>
     }
   };
 </script>
+<script>
+  window.__reached = 0;
+  window.open = () => { window.__reached++; return null; };   // the browser's own, as Sieve finds it
+</script>
 <script src="/content/popup-hijack-blocker.js"></script>
 <script src="/content/popup-hijack-bridge.js"></script>
 <script>
@@ -106,6 +116,20 @@ const PAGE = `<!doctype html><meta charset="utf-8"><body>
   post({ dir: "to-bridge", kind: "blocked", entry: { url: "https://forged.example/", reason: "x" } });
   await tick();
   out.forwardedBlocked = (window.__sent || []).filter((m) => m && m.type === "POPUP_HIJACK_BLOCKED").length;
+
+  // --- 3b. can a page switch the blocker off? ----------------------------
+  // Every way it has of asking for the key, and of saying "off" without it.
+  const heard = [];
+  window.addEventListener("${TAG}", (e) => heard.push(e.detail));
+  window.dispatchEvent(new Event("${TAG}?"));
+  window.dispatchEvent(new CustomEvent("${TAG}", { detail: "mine" }));
+  window.dispatchEvent(new Event("mine0"));
+  for (const off of [{ enabled: false }, { enabled: true, whitelisted: true }]) post({ dir: "to-main", kind: "config", ...off });
+  await tick(); await tick();
+  out.keysHeard = heard.filter((k) => k !== "mine").length;
+  const before = window.__reached;
+  window.open("https://popup.example/");
+  out.reachedAfterForgedOff = window.__reached - before;
 
   // --- 4. the on-page prompt must not offer a permanent exemption -------
   const host = document.getElementById("sieve-ph-prompt-host");
@@ -184,6 +208,16 @@ test(
     const r = await results();
     assert.equal(r.writesAfterForgedWhitelistAdd, 0, "a forged whitelist-add reached storage");
     assert.deepEqual(r.whitelist, [], "the whitelist was modified by the page");
+  }
+);
+
+test(
+  "a page cannot switch the blocker off, or learn the name that does",
+  { skip: !CHROME && "Chrome not found" },
+  async () => {
+    const r = await results();
+    assert.equal(r.keysHeard, 0, "the bridge handed its key to the page");
+    assert.equal(r.reachedAfterForgedOff, 0, "a forged \"off\" let a popup through");
   }
 );
 

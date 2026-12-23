@@ -109,6 +109,18 @@ ${button("ok-nothing", "Nothing here, browse the offers instead")}
 ${button("ok-plain", "No thanks")}
 ${button("ok-checkout", "Continue to checkout")}
 ${button("ok-password", "Reset the password for member accounts")}
+<!-- A "no" or a "miss" inside the offer is not the reader refusing it, and
+     neither is a plain statement about yourself. -->
+${button("ok-nocard", "Start free — no credit card required")}
+${button("ok-nocard-first", "No credit card required, start free")}
+${button("ok-pass", "Buy a 3-day pass & save 20%")}
+${button("ok-miss", "Don't miss this deal today")}
+${button("ok-code", "I don't have a discount code")}
+${button("ok-member", "Not a member? Get a free trial")}
+
+<!-- The wording wrapped in other elements, the way component libraries do. -->
+<button data-case="guilt-nested"><svg width="9" height="9"><title>Close</title></svg><span><b>No thanks,</b> <i>I hate saving money</i></span></button>
+<button data-case="guilt-curly">I don’t want my free gift, thanks</button>
 
 <!-- ============ checkboxes ============ -->
 ${checkbox("cb-marketing", "Yes, send me marketing emails and special offers")}
@@ -117,6 +129,10 @@ ${checkbox("cb-newsletter", "Subscribe to our newsletter")}
      around it are ordinary page furniture. -->
 ${checkbox("cb-terms", "I have read and accept the terms of service")}
 ${checkbox("cb-context", "Remember this device", "Read the help article in context for more detail")}
+<!-- A setting that happens to be about a message signs nobody up. -->
+${checkbox("cb-email", "Email John when this is finished")}
+${checkbox("cb-text", "Show text labels under the icons")}
+${checkbox("cb-updates", "Yes, email me updates")}
 
 <!-- ============ cookies ============ -->
 <!-- A manipulative banner: Accept is prominent, Reject is shrunk to a sliver.
@@ -271,9 +287,18 @@ test("guilt-copy rewrites a genuine guilt trip", { skip: !CHROME && "Chrome not 
 // "No thanks", on a page that was behaving perfectly.
 test("guilt-copy leaves ordinary buttons alone", { skip: !CHROME && "Chrome not found" }, async () => {
   const r = await results();
-  for (const id of ["ok-know", "ok-economy", "ok-ignore", "ok-nothing", "ok-checkout", "ok-password"]) {
+  for (const id of ["ok-know", "ok-economy", "ok-ignore", "ok-nothing", "ok-checkout", "ok-password",
+    "ok-nocard", "ok-nocard-first", "ok-pass", "ok-miss", "ok-code", "ok-member"]) {
     assert.equal(r.rewritten[id], false, `${id} was rewritten: "${r.labels[id]}"`);
   }
+});
+
+// The label used to be put in FRONT of wording it could not reach, so the
+// button read "No thanksNo thanks, I hate saving money".
+test("guilt-copy replaces wording that is wrapped in other elements", { skip: !CHROME && "Chrome not found" }, async () => {
+  const r = await results();
+  assert.equal(r.labels["guilt-nested"].replace(/\s+/g, " "), "Close No thanks", "the icon keeps its own title");
+  assert.equal(r.labels["guilt-curly"], "No thanks");
 });
 
 test("guilt-copy leaves a short, already-neutral dismiss alone", { skip: !CHROME && "Chrome not found" }, async () => {
@@ -303,6 +328,13 @@ test("checkboxes leaves a terms-acceptance box alone", { skip: !CHROME && "Chrom
 test("checkboxes is not tripped by a keyword buried in a longer word", { skip: !CHROME && "Chrome not found" }, async () => {
   const r = await results();
   assert.equal(r.badged["cb-context"], false, "a checkbox near the word 'context' was badged");
+});
+
+test("checkboxes needs more than a word for how a message would arrive", { skip: !CHROME && "Chrome not found" }, async () => {
+  const r = await results();
+  assert.equal(r.badged["cb-email"], false, "a notification setting was called a trick");
+  assert.equal(r.badged["cb-text"], false);
+  assert.equal(r.badged["cb-updates"], true, "being signed up for one still counts");
 });
 
 // --- cookies ----------------------------------------------------------------

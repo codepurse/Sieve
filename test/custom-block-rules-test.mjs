@@ -64,6 +64,36 @@ test("a path with no trailing star is anchored, so /adult does not also block /a
   assert.equal(rules[0].condition.urlFilter, "||example.com/adult|");
 });
 
+test("a host that opens with a star is a pattern, because Chrome refuses ||*", async () => {
+  // One refused rule fails the whole update, so this entry used to stop every
+  // site added after it from ever being blocked.
+  const rules = await build(["*foo.com/path", "*bar.com"]);
+  for (const r of rules) assert.equal(r.condition.urlFilter, undefined);
+  const [path, host] = pages(rules).map((r) => new RegExp(r.condition.regexFilter, "i"));
+  assert.ok(path.test("https://xfoo.com/path"));
+  assert.ok(path.test("http://a.xfoo.com:8080/PATH"));
+  assert.ok(!path.test("https://xfoo.com/path/more"), "no trailing star: that path exactly");
+  assert.ok(!path.test("https://x.foo.com.evil.com/path"));
+  assert.ok(!path.test("https://evil.com/?u=xfoo.com/path"));
+  assert.ok(host.test("https://xbar.com/anything"));
+  assert.ok(host.test("https://xbar.com"));
+  assert.ok(!host.test("https://bar.community/"));
+});
+
+test("an entry Chrome cannot take is skipped, and the rest of the list stays", async () => {
+  const warned = [];
+  const rules = await build(["a.com", "/café/", "b.com"], { warn: (_m, entry) => warned.push(entry) });
+  assert.deepEqual(rules[0].condition.requestDomains, ["a.com", "b.com"]);
+  assert.equal(rules.length, 2);
+  assert.deepEqual(warned, ["/café/"]);
+});
+
+test("filters say they ignore case, since entries are saved in lower case", async () => {
+  for (const r of await build(["example.com/big/*", "/adult/", ".xyz"])) {
+    assert.equal(r.condition.isUrlFilterCaseSensitive, false);
+  }
+});
+
 test("a TLD blocks pages only — never subresources", async () => {
   const rules = await build([".xyz"]);
   assert.equal(rules.length, 1);

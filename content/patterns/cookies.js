@@ -103,6 +103,9 @@
     return rect.width < 20 || rect.height < 10;
   }
 
+  const isHidden = (el) => isVisuallySuppressed(el) || isTiny(el);
+  const lookedAgain = new WeakSet();
+
   // The fix at the ladder's "defuse" step. Returns its undo, which hands both
   // buttons back exactly as the site styled them.
   function normalizeButtons(acceptBtn, rejectBtn) {
@@ -156,13 +159,23 @@
     if (!banner || ctx.isMarked(banner)) return 0;
 
     const buttons = banner.querySelectorAll("button, a, [role='button']");
-    const acceptBtn = findButtonByWords(buttons, ACCEPT_WORDS, ctx);
+    const accepts = findButtonsByWords(buttons, ACCEPT_WORDS, ctx);
+    const acceptBtn = accepts.find((b) => !isHidden(b)) || accepts[0];
     // Never the same element as Accept: a "Cookie settings" button reads as
     // both, and pairing it with itself is how this used to conclude that a
     // banner was already fair.
     const rejectCandidates = findButtonsByWords(buttons, REJECT_WORDS, ctx, acceptBtn);
 
     if (!acceptBtn || rejectCandidates.length === 0) return 0;
+
+    // Accept hidden as well: the banner is not showing, so nothing about it is
+    // lopsided. Most sites ship it that way and open it a moment later, which
+    // no added node would tell us about, so look once more.
+    if (isHidden(acceptBtn)) {
+      if (!lookedAgain.has(banner)) setTimeout(() => scan(banner, ctx), 2000);
+      lookedAgain.add(banner);
+      return 0;
+    }
 
     // ALL the reject-ish buttons, and prefer whichever is actually suppressed.
     //
@@ -171,12 +184,11 @@
     // Taking the first match found "Cookie settings", judged the pair balanced,
     // and left the sliver alone — standing down on precisely the shape this
     // detector exists for.
-    const rejectBtn =
-      rejectCandidates.find((b) => isVisuallySuppressed(b) || isTiny(b)) || rejectCandidates[0];
+    const rejectBtn = rejectCandidates.find(isHidden);
 
     // Only act if the banner looks manipulative: reject is hidden or much
     // smaller/less prominent than accept.
-    if (isVisuallySuppressed(rejectBtn) || isTiny(rejectBtn)) {
+    if (rejectBtn) {
       if (ctx.isMarked(acceptBtn) && ctx.isMarked(rejectBtn)) return 0;
       ctx.mark(acceptBtn, TYPE);
       ctx.mark(rejectBtn, TYPE);

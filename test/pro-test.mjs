@@ -93,6 +93,20 @@ const offline = () => () => {
   throw new TypeError("Failed to fetch");
 };
 
+// Polar's own no, as its sandbox answers for a key it does not know...
+const NOT_FOUND = { error: "ResourceNotFound", detail: "Not found" };
+const NOT_PERMITTED = { error: "NotPermitted", detail: "License key activation limit already reached" };
+// ...and the ones that only look like it: Polar's server for an address it
+// does not have, a filter's page (not JSON at all), and one with no body.
+const page = (status) => () => ({
+  ok: false,
+  status,
+  json: async () => {
+    throw new SyntaxError("Unexpected token '<'");
+  },
+});
+const NOT_POLAR = [reply(404, { detail: "Not Found" }), page(403), page(404), reply(403), reply(451, "Blocked by policy")];
+
 globalThis.fetch = async (url, init) => {
   const endpoint = url.split("/license-keys/")[1];
   calls.push({ url, endpoint, body: JSON.parse(init.body), credentials: init.credentials });
@@ -149,7 +163,7 @@ test("a licence Polar never answered for is not Pro, whatever it says", () => {
 test("the settings page checks such a licence at once, and Polar's answer settles it", async () => {
   reset();
   backing.set(P.LICENCE_KEY, { key: "FORGED", status: "granted", checkedAt: T0 });
-  answers.validate = reply(404);
+  answers.validate = reply(404, NOT_FOUND);
   const out = await P.refreshIfDue(T0 + 60000);
   assert.deepEqual(endpoints(), ["validate"], "checked although the week is not up");
   assert.equal(out.status, "invalid");
@@ -281,7 +295,7 @@ test("a place given back on the purchases page reads as removed, not refunded", 
   await P.activate(KEY, T0);
 
   // Asked with the old place: no. Asked without it: the key itself still works.
-  answers.validate = (body) => (body.activation_id ? reply(404)() : reply(200, LIMITED)());
+  answers.validate = (body) => (body.activation_id ? reply(404, NOT_FOUND)() : reply(200, LIMITED)());
   assert.deepEqual(await P.refreshIfDue(T0 + 8 * DAY), { checked: true, status: "removed" });
   assert.equal(await P.isPro(T0 + 8 * DAY), false);
   assert.equal(stored().activationId, "");
@@ -297,7 +311,7 @@ test("a refund with a place held reads as revoked", async () => {
   answers.validate = reply(200, LIMITED);
   answers.activate = reply(200, { id: "act-1" });
   await P.activate(KEY, T0);
-  answers.validate = (body) => (body.activation_id ? reply(404)() : reply(200, { ...LIMITED, status: "revoked" })());
+  answers.validate = (body) => (body.activation_id ? reply(404, NOT_FOUND)() : reply(200, { ...LIMITED, status: "revoked" })());
   assert.deepEqual(await P.refreshIfDue(T0 + 8 * DAY), { checked: true, status: "revoked" });
   assert.equal(stored().key, KEY, "kept, so Settings can say what happened");
 });
@@ -317,7 +331,7 @@ test("a limit set in Polar after the key was entered: a place is taken at the ne
   answers.validate = reply(200, GRANTED);
   await P.activate(KEY, T0);
   answers.validate = reply(200, LIMITED);
-  answers.activate = reply(403);
+  answers.activate = reply(403, NOT_PERMITTED);
   assert.deepEqual(await P.refreshIfDue(T0 + 8 * DAY), { checked: true, status: "removed" });
 });
 
@@ -381,6 +395,72 @@ test("only a licence Polar once granted for this store can be paused", () => {
   assert.equal(P.isPaused({ ...CHECKED, expiresAt: T0 }, later), false, "run out is over, not paused");
 });
 
+test("a no that is not Polar's own keeps Pro and the place", async () => {
+  for (const answer of NOT_POLAR) {
+    reset();
+    answers.validate = reply(200, LIMITED);
+    answers.activate = reply(200, { id: "act-1" });
+    await P.activate(KEY, T0);
+    answers.validate = answer;
+    assert.deepEqual(await P.refreshIfDue(T0 + 8 * DAY), { checked: false, offline: true });
+    assert.equal(await P.isPro(T0 + 8 * DAY), true);
+    assert.equal(stored().activationId, "act-1");
+  }
+
+  // The same when a key is entered, or its place is taken or given back.
+  for (const answer of NOT_POLAR) {
+    reset();
+    answers.validate = answer;
+    assert.deepEqual(await P.activate(KEY, T0), { ok: false, offline: true });
+    answers.validate = reply(200, LIMITED);
+    answers.activate = answer;
+    assert.deepEqual(await P.activate(KEY, T0), { ok: false, offline: true }, "not that every place is taken");
+    answers.activate = reply(200, { id: "act-1" });
+    await P.activate(KEY, T0);
+    answers.deactivate = answer;
+    assert.deepEqual(await P.release(), { ok: false, offline: true });
+    assert.equal(stored().activationId, "act-1", "still taken, so still known here");
+  }
+});
+
+test("a wrong no puts itself right at the next weekly check, on the place it had", async () => {
+  reset();
+  answers.validate = reply(200, LIMITED);
+  answers.activate = reply(200, { id: "act-1" });
+  await P.activate(KEY, T0);
+
+  answers.validate = reply(404, NOT_FOUND);
+  const wrong = T0 + 8 * DAY;
+  assert.deepEqual(await P.refreshIfDue(wrong), { checked: true, status: "invalid" });
+  assert.equal(await P.isPro(wrong), false);
+  assert.equal(stored().activationId, "act-1");
+
+  answers.validate = reply(200, LIMITED);
+  calls = [];
+  assert.deepEqual(await P.refreshIfDue(wrong + 6 * DAY), { checked: false }, "weekly, not sooner");
+  assert.deepEqual(await P.refreshIfDue(wrong + 7 * DAY), { checked: true, status: "granted" });
+  assert.deepEqual(endpoints(), ["validate"], "no second place taken");
+  assert.equal(calls[0].body.activation_id, "act-1");
+  assert.equal(await P.isPro(wrong + 7 * DAY), true);
+});
+
+test("a key Polar goes on not knowing stays off, and removing it gives its place back", async () => {
+  reset();
+  answers.validate = reply(200, LIMITED);
+  answers.activate = reply(200, { id: "act-1" });
+  await P.activate(KEY, T0);
+  answers.validate = reply(404, NOT_FOUND);
+  for (let week = 2; week < 7; week++) {
+    assert.deepEqual(await P.refreshIfDue(T0 + week * 7 * DAY), { checked: true, status: "invalid" });
+    assert.equal(await P.isPro(T0 + week * 7 * DAY), false);
+  }
+  calls = [];
+  answers.deactivate = reply(204);
+  assert.deepEqual(await P.release(), { ok: true });
+  assert.equal(calls[0].body.activation_id, "act-1");
+  assert.equal(backing.has(P.LICENCE_KEY), false);
+});
+
 test("a key that is no longer granted is not checked again every week", async () => {
   reset();
   backing.set(P.LICENCE_KEY, { key: KEY, status: "revoked", checkedAt: T0 });
@@ -428,7 +508,7 @@ test("remove: a place Polar no longer has is gone already, and a key with no pla
   answers.validate = reply(200, LIMITED);
   answers.activate = reply(200, { id: "act-1" });
   await P.activate(KEY, T0);
-  answers.deactivate = reply(404);
+  answers.deactivate = reply(404, NOT_FOUND);
   assert.deepEqual(await P.release(), { ok: true });
   assert.equal(backing.has(P.LICENCE_KEY), false);
 

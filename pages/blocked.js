@@ -31,6 +31,16 @@
 // behind the Guardian PIN when one is set.
 
 (function () {
+  // A website can put this page in a frame: it is web accessible, as anything a
+  // block redirects to has to be. Framed, it would record an attempt nobody
+  // made and lend its Allow button to whatever is drawn around it, so there it
+  // does nothing. Reading the origin of a page that is not ours throws.
+  try {
+    if (window.top.location.origin !== location.origin) return;
+  } catch {
+    return;
+  }
+
   const category = new URLSearchParams(location.search).get("category");
 
   const MESSAGES = {
@@ -266,11 +276,35 @@
   }
   recordBlockView();
 
+  // The address that was blocked, or null when the service worker has not seen
+  // this tab go anywhere lately: a reload of this page, an old tab brought back
+  // with the browser, or this page opened by its own address.
+  const blockedUrl = (async () => {
+    // Our own tab id — extension pages in a tab can read it directly, which is
+    // more reliable than sender.tab across browsers. Pass it to the background.
+    let tabId;
+    try {
+      const tab = await chrome.tabs.getCurrent();
+      tabId = tab && tab.id;
+    } catch {
+      /* not in a tab context — leave undefined, background falls back to sender */
+    }
+    try {
+      const resp = await chrome.runtime.sendMessage({ type: "GET_BLOCKED_URL", tabId });
+      return (resp && resp.url) || null;
+    } catch {
+      return null; // background unavailable — leave the generic page as-is
+    }
+  })();
+
+  // A short link opened for its real address: the block is of where it led.
+  const resolved = new URLSearchParams(location.search).get("resolved");
+
   // The attempt record (common/attempts.js): when, as well as how many, for
   // the habits someone blocks for themselves. The service worker decides
   // whether this category is one, and keeps it on this device.
   function recordAttempt() {
-    if (new URLSearchParams(location.search).get("resolved")) return;
+    if (resolved) return;
     try {
       chrome.runtime
         .sendMessage({ type: "SIEVE_RECORD_ATTEMPT", category })
@@ -279,17 +313,28 @@
       // Extension context may be unavailable in unusual conditions.
     }
   }
-  recordAttempt();
 
   // Streaks and the urge screen (Sieve Pro): records this attempt for the
   // habit the category belongs to, and with Pro and the urge screen on, leads
   // the page with it. See pro/urge.js (an empty stand-in in an open-source
   // build, where SieveUrge does not exist and the page stays the plain notice).
-  if (window.SieveUrge) {
-    window.SieveUrge.onBlocked(category).catch((err) => {
-      console.warn("[Sieve] urge screen failed:", err);
-    });
+  function leadWithUrge() {
+    if (window.SieveUrge) {
+      window.SieveUrge.onBlocked(category).catch((err) => {
+        console.warn("[Sieve] urge screen failed:", err);
+      });
+    }
   }
+
+  // An attempt is counted only when the browser really was on its way to a
+  // blocked page; reloading this one is not trying again. The urge screen leads
+  // either way, or a reload would be the way around it, so when nothing is to
+  // be counted only its record is stood down.
+  blockedUrl.then((url) => {
+    if (url) recordAttempt();
+    else if (!resolved && window.SieveStreaks) window.SieveStreaks.recordAttempt = async () => null;
+    leadWithUrge();
+  });
 
   // Severity sets the tone: ⚠️ categories are known threats and take the
   // caution colour on the kicker and margin rule; everything else is ink.
@@ -350,24 +395,7 @@
   }
 
   (async function initAllow() {
-    // Our own tab id — extension pages in a tab can read it directly, which is
-    // more reliable than sender.tab across browsers. Pass it to the background.
-    let tabId;
-    try {
-      const tab = await chrome.tabs.getCurrent();
-      tabId = tab && tab.id;
-    } catch {
-      /* not in a tab context — leave undefined, background falls back to sender */
-    }
-
-    let resp;
-    try {
-      resp = await chrome.runtime.sendMessage({ type: "GET_BLOCKED_URL", tabId });
-    } catch {
-      return; // background unavailable — leave the generic page as-is
-    }
-
-    const url = resp && resp.url;
+    const url = await blockedUrl;
     if (!url || !originWrap || !originUrlEl) return;
 
     originUrlEl.textContent = url;

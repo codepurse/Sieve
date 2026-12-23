@@ -34,6 +34,8 @@
 // storage.local read (see list-store.js). Only the small count/timestamp/toggle
 // keys stay in chrome.storage.local, which is where the settings UI reads them.
 import { getBigList, setBigList, migrateBigLists } from "./list-store.js";
+import { applyBand } from "./dnr-bands.js";
+import { registerList } from "./list-refresh.js";
 
 // ===========================================================================
 // Sources + caps
@@ -151,7 +153,7 @@ async function fetchListText(spec) {
     try {
       const res = await fetch(url, { cache: "no-cache" });
       if (!res.ok) throw new Error("HTTP " + res.status);
-      return res.text();
+      return await res.text(); // awaited here, so a download cut off halfway tries the mirror too
     } catch (err) {
       lastErr = err;
       console.warn(`[Sieve] Safety Shield: fetch failed for ${url} (${err}); trying next source.`);
@@ -379,7 +381,8 @@ export async function refreshSafetyList(name) {
     return { ok: false, name, skipped: true };
   }
   const res = await updateSafetyList(name); // fetch + store; keeps last good on failure
-  await applySafetyListRules(name); // apply current stored list (fresh or last good)
+  // Apply the stored list: the fresh one, or the last good one if its rules are missing.
+  await applySafetyListRules(name, { keep: !res.ok });
   return res;
 }
 
@@ -394,23 +397,20 @@ export async function refreshEnabledSafetyLists() {
   );
 }
 
-const SAFETY_REFRESH_ALARM = "ssSafetyListRefresh";
-const SAFETY_REFRESH_PERIOD_MINUTES = 60 * 24; // every 24h (well under the weekly minimum)
+const SAFETY_REFRESH_PERIOD_MS = 24 * 60 * 60 * 1000;
 
-// Create (or reset) the recurring daily refresh alarm. Idempotent — calling it
-// again just re-asserts the same schedule.
-function scheduleSafetyRefresh() {
-  chrome.alarms.create(SAFETY_REFRESH_ALARM, { periodInMinutes: SAFETY_REFRESH_PERIOD_MINUTES });
+// Refreshed by age, one list at a time (background/list-refresh.js).
+for (const [name, spec] of Object.entries(SAFETY_LISTS)) {
+  registerList({
+    name,
+    updatedAtKey: spec.updatedAtKey,
+    periodMs: SAFETY_REFRESH_PERIOD_MS,
+    isEnabled: () => isSafetyListEnabled(name),
+    refresh: () => refreshSafetyList(name),
+  });
 }
 
-// When the daily alarm fires, run a refresh cycle. Separate listener from the
-// gambling/scam/doomscroll alarm listeners (Chrome dispatches to all of them);
-// it only reacts to its own alarm name, so it never disturbs theirs.
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === SAFETY_REFRESH_ALARM) refreshEnabledSafetyLists();
-});
-
-// On install/update: schedule the daily alarm, reconcile all three rule groups
+// On install/update: reconcile all three rule groups
 // with the saved toggle state (applies the last-good stored list right away so
 // protection is live before any network round-trip), then pull a fresh copy for
 // any enabled list. All a no-op while both toggles are off (the default).
@@ -421,7 +421,6 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 const SAFETY_DOMAIN_KEYS = Object.values(SAFETY_LISTS).map((s) => s.domainsKey);
 
 chrome.runtime.onInstalled.addListener(async () => {
-  scheduleSafetyRefresh();
   // Move any pre-existing lists out of storage.local into IndexedDB before
   // reconciling, so this update cleans up the bloated area right away.
   await migrateBigLists(SAFETY_DOMAIN_KEYS);
@@ -429,13 +428,12 @@ chrome.runtime.onInstalled.addListener(async () => {
   refreshEnabledSafetyLists(); // also pull fresh now for enabled lists
 });
 
-// On browser startup: re-assert the schedule and re-reconcile the rules.
-// Dynamic rules persist across restarts, but reconciling is cheap and keeps the
-// live rules in lock-step with the toggle state.
+// On browser startup: put right any group whose rules do not match its toggle.
+// Dynamic rules persist across restarts, so this normally writes nothing — and
+// it matters that it doesn't: see background/dnr-bands.js.
 chrome.runtime.onStartup.addListener(async () => {
-  scheduleSafetyRefresh();
   await migrateBigLists(SAFETY_DOMAIN_KEYS); // clean up any lingering legacy lists
-  reconcileSafetyRules();
+  reconcileSafetyRules({ keep: true });
 });
 
 // ===========================================================================
@@ -479,7 +477,7 @@ chrome.runtime.onStartup.addListener(async () => {
 
 const SAFETY_RULES = {
   // Piracy — RELOCATED from 50000-59999 to 130000-139999. The old band collided
-  // with Financial Protection's MLM tier (both call replaceDynamicRules over
+  // with Financial Protection's MLM tier (both call applyBand over
   // 50000-60000, so enabling MLM + piracy together wiped one another's rules).
   // 130000 is the next free 10000-wide band after the dating tier (120000). See
   // the ID-range note above for why stale old-band rules need no migration.
@@ -541,53 +539,42 @@ function buildBlockRules(domains, idStart, category) {
   return rules;
 }
 
-// Remove every dynamic rule we own in [start, end) and (re)add the given rules.
-async function replaceDynamicRules(start, end, addRules) {
-  const existing = await chrome.declarativeNetRequest.getDynamicRules();
-  const removeRuleIds = existing
-    .filter((r) => r.id >= start && r.id < end)
-    .map((r) => r.id);
-  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
-}
-
-// Every rule write is a read-modify-write (getDynamicRules → updateDynamicRules).
-// If two run concurrently — which happens on install (reconcile + refresh) and
-// whenever toggles/alarms overlap — their snapshots race and Chrome rejects the
-// colliding call (duplicate IDs), leaving a partial rule set. This serial queue
-// guarantees one write finishes before the next reads. Errors are caught so a
-// failed write can't break the chain. (Same guard financial-protection.js uses;
-// kept separate here because the two modules touch disjoint ID ranges.)
-let ruleWriteChain = Promise.resolve();
+// Every rule write reads its toggle and then writes. If two for the same tier run
+// concurrently — which happens on install (reconcile + refresh) and whenever
+// toggles/alarms overlap — the older answer could be written last. So each tier
+// has its own queue: one write finishes before the next reads. Different tiers
+// do not wait for each other, which is what lets dnr-bands.js write them
+// together. Errors are caught so a failed write can't break the queue.
+const ruleWrites = new Map(); // tier -> its latest write
 function enqueueRuleWrite(label, fn) {
-  ruleWriteChain = ruleWriteChain.then(fn).catch((err) => {
+  const run = (ruleWrites.get(label) || Promise.resolve()).then(fn).catch((err) => {
     console.error(`[Sieve] Safety Shield rule write (${label}) failed:`, err);
   });
-  return ruleWriteChain;
+  ruleWrites.set(label, run);
+  return run;
 }
 
 // Apply ONE list's rule group. While its toggle is off we add nothing, which
 // removes any existing rules for that group. While on, we build from the stored
 // (already capped) list — so a failed fetch still leaves the last-good blocks in
-// place. Serialized via the write queue.
-export async function applySafetyListRules(name) {
+// place.
+// `keep` (here and in every group below): see applyBand in dnr-bands.js.
+export async function applySafetyListRules(name, { keep = false } = {}) {
   const spec = SAFETY_RULES[name];
   if (!spec) throw new Error("Unknown safety list: " + name);
-  return enqueueRuleWrite(name, async () => {
-    let addRules = [];
-    if (await isSafetyListEnabled(name)) {
-      const { domains } = await getStoredSafetyList(name);
-      addRules = buildBlockRules(domains, spec.idStart, spec.category);
-    }
-    await replaceDynamicRules(spec.idStart, spec.idEnd, addRules);
-  });
+  return enqueueRuleWrite(name, async () =>
+    applyBand(spec.idStart, {
+      enabled: await isSafetyListEnabled(name),
+      keep,
+      build: async () => buildBlockRules((await getStoredSafetyList(name)).domains, spec.idStart, spec.category),
+    })
+  );
 }
 
 // Reconcile ALL three rule groups with the saved toggle state (used on install /
-// startup). Sequential through the write queue so the calls don't race.
-export async function reconcileSafetyRules() {
-  for (const name of Object.keys(SAFETY_RULES)) {
-    await applySafetyListRules(name);
-  }
+// startup).
+export async function reconcileSafetyRules(options) {
+  await Promise.all(Object.keys(SAFETY_RULES).map((name) => applySafetyListRules(name, options)));
 }
 
 // React to the two toggles (the Step 4 settings UI writes these keys). Mirrors
@@ -663,7 +650,7 @@ globalThis.sieveSafety = Object.assign(globalThis.sieveSafety || {}, {
 // domain cache: the bundled JSON is the single source of truth. Editing that
 // file + reloading the extension rebuilds the rules. This mirrors the STATIC
 // MLM/trading tiers in financial-protection.js, but REUSES this module's shared
-// rule primitives (buildBlockRules / replaceDynamicRules / enqueueRuleWrite) so
+// rule primitives (buildBlockRules / applyBand / enqueueRuleWrite) so
 // no engine is duplicated.
 //
 // It is intentionally kept OUT of SAFETY_LISTS (the fetch registry) and
@@ -685,7 +672,6 @@ globalThis.sieveSafety = Object.assign(globalThis.sieveSafety || {}, {
 export const GORE_SHOCK_ENABLED_KEY = "ssGoreShockEnabled"; // boolean, default false
 
 const GORE_SHOCK_RULE_ID_START = 110000;
-const GORE_SHOCK_RULE_ID_END = 120000; // exclusive
 const GORE_SHOCK_CATEGORY = "goreshock";
 
 // Is the gore/shock blocker currently on? (defaults OFF — opt-in)
@@ -718,17 +704,15 @@ async function loadGoreShockDomains() {
 // tagging the blocked page with category=goreshock. requestDomains matches each
 // domain AND all its subdomains, so "main domain + subdomains" is covered. The
 // rules are priority 1, so the shared priority-2 allowlist (ID 20000, owned by
-// service-worker.js) overrides them with no extra wiring. Serialized via the
-// module's shared write queue so it can't race the other groups.
-export async function applyGoreShockRules() {
-  return enqueueRuleWrite("goreShock", async () => {
-    let addRules = [];
-    if (await isGoreShockEnabled()) {
-      const domains = await loadGoreShockDomains();
-      addRules = buildBlockRules(domains, GORE_SHOCK_RULE_ID_START, GORE_SHOCK_CATEGORY);
-    }
-    await replaceDynamicRules(GORE_SHOCK_RULE_ID_START, GORE_SHOCK_RULE_ID_END, addRules);
-  });
+// service-worker.js) overrides them with no extra wiring.
+export async function applyGoreShockRules({ keep = false } = {}) {
+  return enqueueRuleWrite("goreShock", async () =>
+    applyBand(GORE_SHOCK_RULE_ID_START, {
+      enabled: await isGoreShockEnabled(),
+      keep,
+      build: async () => buildBlockRules(await loadGoreShockDomains(), GORE_SHOCK_RULE_ID_START, GORE_SHOCK_CATEGORY),
+    })
+  );
 }
 
 // Reconcile the gore/shock group on install/update and on browser startup, so
@@ -739,7 +723,7 @@ chrome.runtime.onInstalled.addListener(() => {
   applyGoreShockRules();
 });
 chrome.runtime.onStartup.addListener(() => {
-  applyGoreShockRules();
+  applyGoreShockRules({ keep: true });
 });
 
 // React to the toggle (the Step 3 settings UI writes this key). SEPARATE
@@ -778,7 +762,7 @@ globalThis.sieveSafety = Object.assign(globalThis.sieveSafety || {}, {
 //
 // Editing data/dating-sites.json + reloading the extension rebuilds the rules.
 // It REUSES this module's shared rule primitives (buildBlockRules /
-// replaceDynamicRules / enqueueRuleWrite), so no engine is duplicated, and is
+// applyBand / enqueueRuleWrite), so no engine is duplicated, and is
 // kept OUT of SAFETY_LISTS / SAFETY_RULES so the daily scheduler never touches it.
 //
 //   • datingRules — IDs 120000-129999, category "dating"
@@ -791,7 +775,6 @@ globalThis.sieveSafety = Object.assign(globalThis.sieveSafety || {}, {
 export const DATING_ENABLED_KEY = "ssDatingEnabled"; // boolean, default false
 
 const DATING_RULE_ID_START = 120000;
-const DATING_RULE_ID_END = 130000; // exclusive
 const DATING_CATEGORY = "dating";
 
 // Is the dating blocker currently on? (defaults OFF — opt-in)
@@ -822,16 +805,14 @@ async function loadDatingDomains() {
 // tagging the blocked page with category=dating. requestDomains matches each
 // domain AND all its subdomains. Priority 1, so the shared priority-2 allowlist
 // (ID 20000, owned by service-worker.js) overrides them with no extra wiring.
-// Serialized via the module's shared write queue so it can't race the others.
-export async function applyDatingRules() {
-  return enqueueRuleWrite("dating", async () => {
-    let addRules = [];
-    if (await isDatingEnabled()) {
-      const domains = await loadDatingDomains();
-      addRules = buildBlockRules(domains, DATING_RULE_ID_START, DATING_CATEGORY);
-    }
-    await replaceDynamicRules(DATING_RULE_ID_START, DATING_RULE_ID_END, addRules);
-  });
+export async function applyDatingRules({ keep = false } = {}) {
+  return enqueueRuleWrite("dating", async () =>
+    applyBand(DATING_RULE_ID_START, {
+      enabled: await isDatingEnabled(),
+      keep,
+      build: async () => buildBlockRules(await loadDatingDomains(), DATING_RULE_ID_START, DATING_CATEGORY),
+    })
+  );
 }
 
 // Reconcile on install/update and on browser startup so the live rules always
@@ -842,7 +823,7 @@ chrome.runtime.onInstalled.addListener(() => {
   applyDatingRules();
 });
 chrome.runtime.onStartup.addListener(() => {
-  applyDatingRules();
+  applyDatingRules({ keep: true });
 });
 
 // React to the toggle (the settings UI writes this key). SEPARATE onChanged
@@ -894,7 +875,7 @@ globalThis.sieveSafety = Object.assign(globalThis.sieveSafety || {}, {
 // hand-reviewed bundled list in data/game-sites.json — so there is NO fetch, NO
 // scheduler and NO chrome.storage domain cache. Editing that file + reloading
 // the extension rebuilds the rules. It REUSES this module's shared rule
-// primitives (buildBlockRules / replaceDynamicRules / enqueueRuleWrite), so no
+// primitives (buildBlockRules / applyBand / enqueueRuleWrite), so no
 // engine is duplicated, and is kept OUT of SAFETY_LISTS / SAFETY_RULES so the
 // daily scheduler never touches it.
 //
@@ -981,26 +962,22 @@ async function loadGameDomains() {
 // tagging the blocked page with that group's category. requestDomains matches
 // each domain AND all its subdomains. Priority 1, so the shared priority-2
 // allowlist (ID 20000, owned by service-worker.js) overrides them with no extra
-// wiring. Serialized via the module's shared write queue so the four groups
-// can't race each other or the other tiers.
-export async function applyGameGroupRules(name) {
+// wiring.
+export async function applyGameGroupRules(name, { keep = false } = {}) {
   const spec = GAME_GROUPS[name];
   if (!spec) throw new Error("Unknown game group: " + name);
-  return enqueueRuleWrite(`game:${name}`, async () => {
-    let addRules = [];
-    if (await isGameGroupEnabled(name)) {
-      const domains = (await loadGameDomains())[name];
-      addRules = buildBlockRules(domains, spec.idStart, spec.category);
-    }
-    await replaceDynamicRules(spec.idStart, spec.idEnd, addRules);
-  });
+  return enqueueRuleWrite(`game:${name}`, async () =>
+    applyBand(spec.idStart, {
+      enabled: await isGameGroupEnabled(name),
+      keep,
+      build: async () => buildBlockRules((await loadGameDomains())[name], spec.idStart, spec.category),
+    })
+  );
 }
 
 // Reconcile all four groups (install/update, startup).
-export async function applyAllGameRules() {
-  for (const name of Object.keys(GAME_GROUPS)) {
-    await applyGameGroupRules(name);
-  }
+export async function applyAllGameRules(options) {
+  await Promise.all(Object.keys(GAME_GROUPS).map((name) => applyGameGroupRules(name, options)));
 }
 
 // Reconcile on install/update and on browser startup so the live rules always
@@ -1011,7 +988,7 @@ chrome.runtime.onInstalled.addListener(() => {
   applyAllGameRules();
 });
 chrome.runtime.onStartup.addListener(() => {
-  applyAllGameRules();
+  applyAllGameRules({ keep: true });
 });
 
 // React to the toggles (the settings UI writes these keys). SEPARATE onChanged
@@ -1071,7 +1048,7 @@ globalThis.sieveSafety = Object.assign(globalThis.sieveSafety || {}, {
 // hand-reviewed bundled list in data/ai-sites.json — so there is NO fetch, NO
 // scheduler and NO chrome.storage domain cache. Editing that file + reloading
 // the extension rebuilds the rules. It REUSES this module's shared rule
-// primitives (buildBlockRules / replaceDynamicRules / enqueueRuleWrite), so no
+// primitives (buildBlockRules / applyBand / enqueueRuleWrite), so no
 // engine is duplicated, and is kept OUT of SAFETY_LISTS / SAFETY_RULES so the
 // daily scheduler never touches it.
 //
@@ -1150,26 +1127,22 @@ async function loadAiDomains() {
 // tagging the blocked page with that group's category. requestDomains matches
 // each domain AND all its subdomains. Priority 1, so the shared priority-2
 // allowlist (ID 20000, owned by service-worker.js) overrides them with no extra
-// wiring. Serialized via the module's shared write queue so the three groups
-// can't race each other or the other tiers.
-export async function applyAiGroupRules(name) {
+// wiring.
+export async function applyAiGroupRules(name, { keep = false } = {}) {
   const spec = AI_GROUPS[name];
   if (!spec) throw new Error("Unknown AI group: " + name);
-  return enqueueRuleWrite(`ai:${name}`, async () => {
-    let addRules = [];
-    if (await isAiGroupEnabled(name)) {
-      const domains = (await loadAiDomains())[name];
-      addRules = buildBlockRules(domains, spec.idStart, spec.category);
-    }
-    await replaceDynamicRules(spec.idStart, spec.idEnd, addRules);
-  });
+  return enqueueRuleWrite(`ai:${name}`, async () =>
+    applyBand(spec.idStart, {
+      enabled: await isAiGroupEnabled(name),
+      keep,
+      build: async () => buildBlockRules((await loadAiDomains())[name], spec.idStart, spec.category),
+    })
+  );
 }
 
 // Reconcile all three groups (install/update, startup).
-export async function applyAllAiRules() {
-  for (const name of Object.keys(AI_GROUPS)) {
-    await applyAiGroupRules(name);
-  }
+export async function applyAllAiRules(options) {
+  await Promise.all(Object.keys(AI_GROUPS).map((name) => applyAiGroupRules(name, options)));
 }
 
 // Reconcile on install/update and on browser startup so the live rules always
@@ -1180,7 +1153,7 @@ chrome.runtime.onInstalled.addListener(() => {
   applyAllAiRules();
 });
 chrome.runtime.onStartup.addListener(() => {
-  applyAllAiRules();
+  applyAllAiRules({ keep: true });
 });
 
 // React to the toggles (the settings UI writes these keys). SEPARATE onChanged

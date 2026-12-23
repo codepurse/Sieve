@@ -207,7 +207,7 @@ test("every YouTube switch on the settings page becomes a class the stylesheet u
     assert.equal(classes.size, 1, `${key} should set exactly one class, set: ${[...classes]}`);
     const [cls] = classes;
     assert.ok(
-      selectors.some((s) => s.startsWith(`html.${cls} `)),
+      selectors.some((s) => s === `html.${cls}` || s.startsWith(`html.${cls} `)),
       `${key} sets "${cls}", but no rule in youtube-clean.css is scoped to it`
     );
   }
@@ -249,6 +249,14 @@ test("“More from YouTube” is found by its off-site links, never by Explore's
     // keyed on anything on-site risks taking the Explore section with it.
     assert.match(r.selector, /music\.youtube\.com|youtubekids\.com|studio\.youtube\.com/);
   }
+});
+
+// A filter turns any element but the root into the frame its fixed children are
+// placed in. On ytd-app it unpinned YouTube's top bar, which scrolled away.
+test("black and white is a filter on the root element, never on one below it", () => {
+  const filtered = cssRules().filter((r) => /filter:\s*grayscale/.test(r.body));
+  assert.ok(filtered.length > 0, "the black and white rule is gone");
+  assert.deepEqual([...new Set(filtered.map((r) => r.selector))], ["html.sv-yt-bw"]);
 });
 
 // --- 3. the end-card scoping decisions ---------------------------------------

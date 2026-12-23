@@ -38,6 +38,7 @@
   let confirmBtn = null;
   let cancelBtn = null;
   let pending = null; // { resolve, actionName, critical, cooloffKey } for the dialog currently open
+  let opener = null; // what had the keyboard when the dialog opened, and gets it back
 
   // The dark palette, used twice below: under the system's dark mode unless
   // Sieve is set to Light, and always when it is set to Dark (common/theme.js).
@@ -146,7 +147,7 @@
     overlay.className = "sg-backdrop";
     overlay.hidden = true;
     overlay.innerHTML = `
-      <div class="sg-card" role="dialog" aria-modal="true" aria-labelledby="sg-title">
+      <div class="sg-card" role="dialog" aria-modal="true" aria-labelledby="sg-title" tabindex="-1">
         <p class="sg-title" id="sg-title">Enter your PIN</p>
         <p class="sg-sub" id="sg-sub"></p>
         <div id="sg-code-wrap" hidden><p class="sg-code" id="sg-code"></p></div>
@@ -179,9 +180,17 @@
       if (e.key === "Enter") submit();
       else if (e.key === "Escape") finish(false);
     });
-    // The cool-off stage has no text box to catch Escape, so the card does.
+    // The cool-off stage has no text box to catch Escape, so the card does. (It
+    // takes focus itself, so a click on its text does not hand the keyboard to
+    // the page.)
     overlay.addEventListener("keydown", (e) => {
       if (e.key === "Escape") finish(false);
+      else if (e.key === "Tab") keepTabInside(e);
+    });
+    // Keys pressed here stay here: over the pause screen the page behind is a
+    // website, and a player that listens for Space would take it from a button.
+    ["keydown", "keypress", "keyup"].forEach((evt) => {
+      overlay.addEventListener(evt, (e) => e.stopPropagation());
     });
     // Click outside the card = cancel.
     overlay.addEventListener("mousedown", (e) => {
@@ -212,6 +221,25 @@
     ["copy", "cut", "contextmenu", "dragstart"].forEach((evt) => {
       codeDisplay.addEventListener(evt, (e) => e.preventDefault());
     });
+  }
+
+  // --- keyboard focus -----------------------------------------------------
+
+  // Tab goes round the dialog's own controls and never into the page behind it.
+  function keepTabInside(e) {
+    const stops = [input, cancelBtn, confirmBtn].filter((el) => !el.hidden && !el.disabled);
+    const at = stops.indexOf(document.activeElement);
+    const next = at < 0 ? (e.shiftKey ? stops.length - 1 : 0) : at + (e.shiftKey ? -1 : 1);
+    e.preventDefault();
+    stops[(next + stops.length) % stops.length].focus();
+  }
+
+  // The element with the keyboard, looked for inside shadow roots as well: the
+  // pause screen, which opens the access code, lives in one.
+  function focusedElement() {
+    let el = document.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    return el && el !== document.body && !overlay.contains(el) ? el : null;
   }
 
   // --- access code stage --------------------------------------------------
@@ -493,7 +521,7 @@
     }
 
     if (!(await G.verify(input.value))) {
-      errorEl.textContent = "Incorrect PIN.";
+      errorEl.textContent = await G.refusal();
       errorEl.dataset.tone = "";
       input.value = "";
       input.focus();
@@ -526,6 +554,8 @@
     input.value = "";
     errorEl.textContent = "";
     resetToPinStage();
+    if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+    opener = null;
     // An unlocked cool-off request is good for one change; this was it.
     if (result && cooloffKey) {
       consumeCooloff(cooloffKey).then(() => resolve(result));
@@ -541,12 +571,14 @@
   // code unreadable behind a near-opaque backdrop. Moving the dialog to the end
   // of <html> each time it opens keeps it on top of anything already there.
   function raise() {
+    opener = focusedElement();
     if (document.documentElement.lastElementChild !== overlay) {
       document.documentElement.appendChild(overlay);
     }
-    // Every open goes through here, so this is where the dialog takes the
-    // Appearance choice. It is set on the dialog itself, never on <html>: on
-    // the pause screen that element belongs to the website.
+    // Every open goes through here, so this is where the dialog notes who had
+    // the keyboard (above) and takes the Appearance choice. That is set on the
+    // dialog itself, never on <html>: on the pause screen that element belongs
+    // to the website.
     if (window.SieveTheme) window.SieveTheme.mark(overlay);
   }
 

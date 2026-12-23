@@ -426,8 +426,8 @@
 
             <p class="usage-foot">
               Reading a page counts as time on it. Sieve stops the clock after a few minutes with no
-              keyboard or mouse activity, so a tab left open while you are away is not counted as
-              attention.
+              keyboard or mouse activity, unless the page in front is playing sound, so a film counts
+              and a tab left open while you are away does not.
             </p>
             <div class="sr-only" id="usage-sr" role="status" aria-live="polite"></div>
           </section>
@@ -1641,6 +1641,10 @@
 
               <div class="field" id="guardian-manage" hidden>
                 <h3 class="field-title">Change or remove your PIN</h3>
+                <p class="hint">
+                  Five wrong PINs in a row lock entry for 5 minutes. Five more make it 10, and then
+                  15, which is the most.
+                </p>
                 <div class="pin-grid">
                   <label class="sr-only" for="guardian-current">Current PIN</label>
                   <input id="guardian-current" class="input pin-current" type="password"

@@ -173,7 +173,9 @@
   // existing cookie dark-pattern leveling (content/patterns/cookies.js, exposed
   // as window.SieveCookieLeveling). This runs regardless of the standalone
   // "level the buttons" toggle — the promise of enabling auto-reject is that the
-  // user is never left worse off, even on sites we don't recognize.
+  // user is never left worse off, even on sites we don't recognize. `always` is
+  // how the coordinator is told so: without it a switched-off type changes
+  // nothing. (It still leaves a site on the allowlist alone.)
   //
   // Idempotent: cookies.js marks what it touches, so if the standalone leveling
   // already handled this banner, the scan is a no-op. Runs at most once per page.
@@ -186,12 +188,15 @@
       if (!leveling || typeof leveling.scan !== "function") return;
       // Prefer the Dark Pattern coordinator's context so marking/counting stay
       // consistent with the normal path; fall back to a minimal no-op context.
-      const ctx = window.SieveDarkPatterns || {
-        mark() {},
-        isMarked() { return false; },
-        report() {},
-        counts() { return { total: 0, byType: {} }; },
-      };
+      const dp = window.SieveDarkPatterns;
+      const ctx = dp
+        ? { ...dp, tell: (el, spec) => dp.tell(el, { ...spec, always: true }) }
+        : {
+            mark() {},
+            isMarked() { return false; },
+            report() {},
+            counts() { return { total: 0, byType: {} }; },
+          };
       if (document.body) leveling.scan(document.body, ctx);
     } catch (e) {
       // Fallback is best-effort; never throw into the page.

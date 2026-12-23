@@ -180,6 +180,9 @@
       return false;
     }
     if (cs.display === "none" || cs.visibility === "hidden") return false;
+    // A picture painted as the box's own background is something to see, and
+    // nothing inside the box says it is there: a classifieds photo ("ad-photo").
+    if (cs.backgroundImage && cs.backgroundImage !== "none") return false;
     if (rect.width < 20 || rect.height < 20) return false;
 
     const viewport = (window.innerWidth || 1) * (window.innerHeight || 1);

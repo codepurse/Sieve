@@ -54,6 +54,16 @@ test("the ruleset is a single block rule", () => {
   assert.equal(RULES[0].id, 1);
 });
 
+test("allowlisting youtube.com does not let the requests back out", () => {
+  const sw = read("../background/service-worker.js");
+  const found = /function buildAllowRules[\s\S]*?priority:\s*(\d+)/.exec(sw);
+  assert.ok(found, "could not find the allowlist's allow rule priority in the service worker");
+  assert.ok(
+    RULES[0].priority > Number(found[1]),
+    `priority ${RULES[0].priority} does not beat the allow rule's ${found[1]}`
+  );
+});
+
 test("it matches the suggest path under youtube.com and nothing wider", () => {
   const { condition } = RULES[0];
   assert.deepEqual(condition.requestDomains, ["youtube.com"]);

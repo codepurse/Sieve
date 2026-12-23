@@ -61,6 +61,20 @@
     }
   }
 
+  // The scan reads the whole page, so one waiting scan answers for every change
+  // that lands before it runs.
+  let scanScheduled = false;
+  function scheduleScan() {
+    if (scanScheduled) return;
+    scanScheduled = true;
+    const cb = () => {
+      scanScheduled = false;
+      registerCandidates();
+    };
+    if (window.requestIdleCallback) requestIdleCallback(cb, { timeout: 1000 });
+    else setTimeout(cb, 200);
+  }
+
   function onIntersect(entries) {
     for (const e of entries) {
       if (!e.isIntersecting) continue;
@@ -83,6 +97,7 @@
   }
 
   let flushing = false;
+  let run = 0; // moved on by stop(), so an answer from before it is dropped
 
   async function flush() {
     if (flushTimer) {
@@ -92,6 +107,7 @@
     // One batch in flight at a time; the finally re-schedules any leftovers.
     if (flushing || !enabled || pending.length === 0) return;
     flushing = true;
+    const asked = run;
     try {
       const batch = pending.splice(0, BATCH_SIZE);
       const items = batch.map((el) => {
@@ -115,9 +131,12 @@
         });
       } catch {
         // Background unavailable — mark clean so we don't loop. Layer 1 still protects.
-        for (const it of toSend) it.el.setAttribute("data-sieve-l2", "clean");
-        return;
+        resp = null;
       }
+
+      // Settings changed while the model was thinking: stop() has cleared these
+      // comments' marks, and a new run asks about them again if it should.
+      if (asked !== run) return;
 
       if (!resp || !resp.ok || !Array.isArray(resp.results)) {
         for (const it of toSend) it.el.setAttribute("data-sieve-l2", "clean");
@@ -146,11 +165,7 @@
   function start() {
     io = new IntersectionObserver(onIntersect, { rootMargin: "200px" });
     registerCandidates();
-    mo = new MutationObserver(() => {
-      const cb = () => registerCandidates();
-      if (window.requestIdleCallback) requestIdleCallback(cb, { timeout: 1000 });
-      else setTimeout(cb, 200);
-    });
+    mo = new MutationObserver(scheduleScan);
     mo.observe(document.body, {
       childList: true,
       subtree: true,
@@ -172,6 +187,7 @@
       clearTimeout(flushTimer);
       flushTimer = null;
     }
+    run++;
     pending.length = 0;
     observed = new WeakSet();
     // Reveal model-collapsed comments and clear our marks so a re-enable is clean.
@@ -206,7 +222,17 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
-    const keys = ["toxicModelEnabled", "toxicSensitivity", "toxicHiderEnabled", "toxicSiteToggles", "siteCleanup"];
+    // Every key Layer 1 watches is here too: it answers each of them by showing
+    // all the comments again and starting over, the model's included.
+    const keys = [
+      "toxicModelEnabled",
+      "toxicSensitivity",
+      "toxicHiderEnabled",
+      "toxicSiteToggles",
+      "toxicCustomWords",
+      "toxicExceptions",
+      "siteCleanup",
+    ];
     if (keys.some((k) => k in changes)) apply();
   });
 

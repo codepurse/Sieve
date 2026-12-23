@@ -906,13 +906,17 @@ html.preload .loading-veil {
 }
 
 /* Settings that only apply while the group's own switch is on recede when it
-   is off — still editable, so you can prepare them, but visibly asleep. */
-.group-body > .field {
-  transition: opacity var(--t-state) var(--ease);
-}
-
-.has-master:has(.is-master input:not(:checked)) .group-body > .field:not(:first-child) {
-  opacity: 0.5;
+   is off — still editable, so you can prepare them, but visibly asleep. They
+   recede to the quietest ink that is still readable, not to half strength,
+   which took the text down to about 2:1. A switch left on in here goes quiet
+   too: nothing in the group is running, and green means running. */
+.has-master:has(.is-master input:not(:checked)) .group-body > .field:not(:first-child),
+.sc-group.is-off,
+#popup-beneath-field.is-asleep .beneath-checks {
+  --ink: var(--ink-3);
+  --ink-2: var(--ink-3);
+  --on: var(--ink-3);
+  color: var(--ink-3);
 }
 
 .field-title {
@@ -1828,16 +1832,6 @@ html.preload .loading-veil {
   opacity: 0.45;
 }
 
-/* ---- Site cleanup — groups built in options.js ----------------------------------- */
-
-.sc-group {
-  transition: opacity var(--t-state) var(--ease);
-}
-
-.sc-group.is-off {
-  opacity: 0.5;
-}
-
 /* ---- Search results filter --------------------------------------------------------- */
 
 .sf-palette {
@@ -1956,7 +1950,10 @@ html.preload .loading-veil {
 }
 
 /* Switched off: kept, and plainly not doing anything. */
-.sf-sub.is-off .sf-sub-name,
+.sf-sub.is-off .sf-sub-name {
+  color: var(--ink-3);
+}
+
 .sf-sub.is-off .sf-swatch {
   opacity: 0.5;
 }
@@ -4605,10 +4602,6 @@ html.preload .loading-veil {
   font-size: 12px;
   line-height: 1.4;
   color: var(--ink-3);
-}
-
-#popup-beneath-field.is-asleep .beneath-checks {
-  opacity: 0.45;
 }
 
 #popup-beneath-field > .hint {

@@ -20,11 +20,11 @@
 // importing it for its side effect puts SieveClaimLedger on `self`.
 //
 // WHAT IS STORED, and what is not. An entry is keyed by a hash of the site,
-// the page's path and the claim's wording with its numbers taken out — never
-// the address itself — and holds numbers and times: the deadline a countdown
-// gave, the stock count, a "people viewing" count, the days an "ends today"
-// banner was seen. Entries
-// expire after 30 days and the whole ledger is capped, oldest out first.
+// the page's path and query, and the claim's wording with its numbers taken out
+// — never the address itself — and holds numbers and times: the deadline a
+// countdown gave, the stock count, a "people viewing" count, the days an "ends
+// today" banner was seen. Entries expire after 30 days and the whole ledger is
+// capped, oldest out first.
 
 (() => {
   "use strict";
@@ -38,6 +38,11 @@
 
   const MAX_AGE_MS = 30 * DAY_MS;
   const MAX_ENTRIES = 800;
+
+  // How long a number has to stay put before staying put means anything. A
+  // reload a few seconds later shows the same stock, and the same crowd, on the
+  // most honest shop there is.
+  const FROZEN_AFTER_MS = 10 * MINUTE_MS;
 
   // The wording a detector sends is a normalised sentence, not page content in
   // bulk. Anything longer than this is not a claim and is refused.
@@ -168,10 +173,9 @@
       prev.n += 1;
       prev.l = now;
       if (!prev.days.includes(today)) prev.days = prev.days.concat(today).slice(-6);
-      page =
-        prev.j > 0
-          ? jumpRecord(prev)
-          : { status: "unchanged", since: prev.f, sightings: prev.n, days: prev.days.length };
+      if (prev.j > 0) page = jumpRecord(prev);
+      else if (now - prev.f < FROZEN_AFTER_MS) page = { status: "new" };
+      else page = { status: "unchanged", since: prev.f, sightings: prev.n, days: prev.days.length };
     } else if (value > prev.v && now - prev.l <= JUMP_WINDOW_MS) {
       const from = prev.v;
       const minutes = Math.max(1, Math.round((now - prev.l) / MINUTE_MS));
@@ -257,8 +261,6 @@
   // unverified rather than being called genuine.
   // ---------------------------------------------------------------------------
 
-  const FROZEN_AFTER_MS = 10 * MINUTE_MS;
-
   function observeViewers(ledger, key, value, now) {
     const prev = ledger[key];
     if (!prev) {
@@ -290,7 +292,7 @@
    *
    * @param {object} ledger  the ledger object; MUTATED in place
    * @param {object} claim   { kind, sig, value?, deadline? } from a detector
-   * @param {object} page    { host, path } — from the sender, never the page
+   * @param {object} page    { host, path, query } — from the sender, never the page
    * @param {number} now     ms since the epoch
    * @returns {object|null}  a verdict, or null for a claim that is malformed
    */
@@ -302,11 +304,15 @@
 
     const host = page.host.toLowerCase().replace(/^www\./, "");
     const path = typeof page.path === "string" && page.path ? page.path : "/";
+    // Many shops keep the product in the query ("/item?id=41"), so two of those
+    // are two pages. Counting PRODUCTS below goes by the path alone: there it is
+    // the sizes and colours of one product that differ in the query.
+    const address = path + (page.query || "");
 
     if (claim.kind === "timer") {
       const deadline = claim.deadline;
       if (!Number.isFinite(deadline) || deadline <= now || deadline - now > MAX_AGE_MS) return null;
-      return observeTimer(ledger, hash(`t|${host}|${path}|${claim.sig}`), deadline, now);
+      return observeTimer(ledger, hash(`t|${host}|${address}|${claim.sig}`), deadline, now);
     }
 
     if (claim.kind === "stock") {
@@ -314,7 +320,7 @@
       if (!Number.isInteger(value) || value < 0 || value > 100000) return null;
       return observeStock(
         ledger,
-        hash(`s|${host}|${path}|${claim.sig}`),
+        hash(`s|${host}|${address}|${claim.sig}`),
         hash(`S|${host}|${claim.sig}`),
         hash(path).slice(0, 8),
         value,
@@ -325,7 +331,7 @@
     if (claim.kind === "viewers") {
       const value = claim.value;
       if (!Number.isInteger(value) || value < 0 || value > 100000) return null;
-      return observeViewers(ledger, hash(`v|${host}|${path}|${claim.sig}`), value, now);
+      return observeViewers(ledger, hash(`v|${host}|${address}|${claim.sig}`), value, now);
     }
 
     return observeDeadline(ledger, hash(`d|${host}|${claim.sig}`), now);

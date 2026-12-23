@@ -65,11 +65,7 @@
   // blocker, so it wins here exactly as it wins over a network rule: neither
   // the page you are on nor an image served from an allowlisted host is touched.
   function isAllowed(host) {
-    if (!host) return false;
-    for (const allowed of allowHosts) {
-      if (host === allowed || host.endsWith("." + allowed)) return true;
-    }
-    return false;
+    return KP.hostInList(host, allowHosts);
   }
 
   function load(store) {
@@ -77,9 +73,7 @@
     const compiled = KP.compileList(entries);
     urlRules = compiled.filter((r) => r.kind !== "title");
     titleRules = compiled.filter((r) => r.kind === "title");
-    allowHosts = (Array.isArray(store.allowlist) ? store.allowlist : []).map((d) =>
-      String(d).trim().toLowerCase().replace(/^www\./, "")
-    );
+    allowHosts = store.allowlist;
   }
 
   // --- 1. title patterns ----------------------------------------------------
@@ -88,21 +82,24 @@
     if (titleRules.length === 0) return false;
     if (isAllowed(hostOf(location.href))) return false;
     if (!KP.matchCompiledTitle(titleRules, document.title)) return false;
+    // The block page asks the service worker which page it stands in for, and
+    // the worker only remembers a page for half a minute after it was opened. A
+    // title can change an hour later.
+    chrome.runtime.sendMessage({ type: "SIEVE_PAGE_BLOCKED" }).catch(() => {});
     // Replace rather than assign, so Back returns to wherever the user came
     // from instead of bouncing straight back into the blocked page.
     location.replace(chrome.runtime.getURL("pages/blocked.html?category=custom-blocked"));
     return true;
   }
 
-  // A single-page app rewrites its title without navigating, so watching the
-  // <title> element is not optional — checking once on load would let every
-  // route after the first through.
+  // A single-page app rewrites its title without navigating, so watching it is
+  // not optional — checking once on load would let every route after the first
+  // through. The <head> rather than the <title>: a page can arrive without a
+  // title and be given one later, or have the element swapped for another.
   function watchTitle() {
     if (titleWatched || titleRules.length === 0) return;
-    const titleEl = document.querySelector("title");
-    if (!titleEl) return;
     titleWatched = true;
-    new MutationObserver(() => checkTitle()).observe(titleEl, {
+    new MutationObserver(() => checkTitle()).observe(document.head || document.documentElement, {
       childList: true,
       characterData: true,
       subtree: true,
@@ -111,11 +108,17 @@
 
   // --- 2. images ------------------------------------------------------------
 
-  function hide(el, why) {
-    if (!el || el.getAttribute(HIDDEN) === "1") return;
+  // An <img> or a search tile goes. Anything else that merely has the picture
+  // BEHIND it loses the picture and keeps its place: that element can be a
+  // whole article, or the page.
+  function hide(el, why, backdrop) {
+    const prop = backdrop ? "background-image" : "display";
+    // Asked of the style, not of our own mark: a slider that assigns the next
+    // picture takes the "none" away with it.
+    if (!el || el.style.getPropertyValue(prop) === "none") return;
     el.setAttribute(HIDDEN, "1");
     el.setAttribute("title", "Blocked by Sieve — " + why);
-    el.style.setProperty("display", "none", "important");
+    el.style.setProperty(prop, "none", "important");
   }
 
   // Every address this element might be pulling a picture from. An <img> that
@@ -155,7 +158,7 @@
       if (isAllowed(hostOf(absolute))) continue;
       const entry = KP.matchCompiledUrl(urlRules, absolute);
       if (entry) {
-        hide(el, entry);
+        hide(el, entry, el.tagName !== "IMG");
         return;
       }
     }
@@ -250,7 +253,12 @@
 
   function watchDocument() {
     if (observer || urlRules.length === 0) return;
-    observer = new MutationObserver(scheduleScan);
+    observer = new MutationObserver((records) => {
+      // A picture or link given a new address has not been judged yet, whatever
+      // it was before: lazy loading and galleries both reuse the element.
+      for (const r of records) if (r.type === "attributes") r.target.removeAttribute(MARK);
+      scheduleScan();
+    });
     observer.observe(document.documentElement, {
       childList: true,
       subtree: true,

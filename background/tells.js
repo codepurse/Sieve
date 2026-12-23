@@ -11,8 +11,9 @@
 // cache worked.
 //
 // The page's address is taken from the SENDER, never from the message: the
-// ledger keys on the site and path the browser says the frame is showing. And
-// only top frames are answered — a claim inside an ad iframe is the ad's.
+// ledger keys on the site, path and query the browser says the frame is
+// showing. And only top frames are answered — a claim inside an ad iframe is
+// the ad's.
 //
 // Nothing seen in a private window is written down. Those sightings go into a
 // separate ledger that lives in memory only, so a private window can still
@@ -74,14 +75,31 @@ function schedulePersist() {
   }, PERSIST_DELAY_MS);
 }
 
-// The page a message came from: its top frame's site and path, or null for a
-// subframe, an extension page, or anything that is not a web page.
+// Parts of a query that say how you got to a page rather than which page it is:
+// ad clicks, newsletters, affiliates. Two visits to one product differ in these,
+// and must still count as the same page or nothing would ever be caught twice.
+// Only names that are never a product: one dropped by mistake would make two
+// products one page, and call the second one's countdown a fake.
+const TRACKING_PARAM =
+  /^(utm_.*|gclid|gbraid|wbraid|dclid|fbclid|msclkid|ttclid|twclid|yclid|igshid|srsltid|_ga|_gl|_gac.*|mc_[ce]id|ref|ref_.*|referrer|source|src|campaign|aff|aff(iliate)?_?id|spm|scm|pvid|_(pos|psq|ss|sid|fid|v))$/i;
+
+// The query without those, in one order: "?b=2&utm_source=x&a=1" is "?a=1&b=2".
+function pageQuery(url) {
+  const params = new URLSearchParams(url.search);
+  for (const name of [...params.keys()]) if (TRACKING_PARAM.test(name)) params.delete(name);
+  params.sort();
+  const query = params.toString();
+  return query && "?" + query;
+}
+
+// The page a message came from: its top frame's site, path and query, or null
+// for a subframe, an extension page, or anything that is not a web page.
 function senderPage(sender) {
   if (!sender || sender.frameId !== 0 || !sender.url) return null;
   try {
     const url = new URL(sender.url);
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    return { host: url.hostname, path: url.pathname || "/" };
+    return { host: url.hostname, path: url.pathname || "/", query: pageQuery(url) };
   } catch {
     return null;
   }

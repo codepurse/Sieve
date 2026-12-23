@@ -11,7 +11,8 @@
 //   - it has target="_blank" and an href to a DIFFERENT origin than the page
 //   - it is positioned (absolute/fixed)
 //   - it is actually rendered (non-zero box) AND EITHER
-//       · pushed off-screen to negative coordinates (right/bottom <= 1px), OR
+//       · pushed off-screen to negative coordinates (right/bottom <= 1px) by
+//         its own position, not by the page or a carousel having scrolled, OR
 //       · shrunk to a sliver (< 8px in some dimension)
 //
 // Deliberate omissions to protect legitimate links:
@@ -45,7 +46,6 @@
   let pending = new Set();
   let throttleTimer = null;
   let wantFullScan = false;
-  let removedCount = 0; // surfaced to the popup in Step 5
 
   // ---------------------------------------------------------------------------
   // Settings
@@ -120,7 +120,13 @@
     // (display:none menus etc.), which report a 0x0 rect.
     if (rect.width <= 0 || rect.height <= 0) return false;
 
-    const offScreen = rect.right <= 1 || rect.bottom <= 1; // shoved up/left off the page
+    // Shoved up/left off the page. Measured twice, because a link that has
+    // merely been scrolled past, or slid along with its slide, is off the
+    // screen too: against the whole page rather than the window, and against
+    // the box it is positioned in, which scrolls and slides with it.
+    const offScreen =
+      (rect.right + window.scrollX <= 1 && a.offsetLeft + a.offsetWidth <= 1) ||
+      (rect.bottom + window.scrollY <= 1 && a.offsetTop + a.offsetHeight <= 1);
     const tiny = rect.width < TINY_PX || rect.height < TINY_PX; // pixel-sized decoy
     return offScreen || tiny;
   }
@@ -134,11 +140,6 @@
       return false;
     }
     return isPositioned(cs);
-  }
-
-  // Kept as one predicate for the console/test hook and for single-element use.
-  function isHiddenHijackLink(a) {
-    return looksLikeHijackCandidate(a) && isCloaked(a) && isPositionedEl(a);
   }
 
   function describe(a) {
@@ -172,7 +173,6 @@
   function removeLink(a) {
     try {
       a.remove();
-      removedCount++;
       // Never silent — log every removal so a mistaken one can be spotted.
       console.warn("[Sieve] Removed a hidden click-hijack link:", describe(a));
       return true;
@@ -324,22 +324,6 @@
       applyEnabled();
     });
   }
-
-
-  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (!message) return false;
-    if (message.type === "GET_LINK_REMOVED_COUNT") {
-      sendResponse({ count: removedCount });
-      return false;
-    }
-    if (message.type === "SET_MODULE_STATE" && message.key === ENABLED_KEY) {
-      enabled = !!message.enabled;
-      applyEnabled();
-      sendResponse({ ok: true });
-      return false;
-    }
-    return false;
-  });
 
   // ---------------------------------------------------------------------------
   // Entry point

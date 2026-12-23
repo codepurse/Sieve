@@ -321,6 +321,88 @@ test("a Request object is matched, not just a string url", async () => {
   assert.equal("adPlacements" in JSON.parse(res.body), false);
 });
 
+// --- the same endpoint over XHR ---------------------------------------------
+
+// A request object with the parts the scriptlet meets: the answer is read
+// through getters on the prototype, and one object may be opened many times.
+function fakeXHR() {
+  return class {
+    responseType = "";
+    readyState = 0;
+    listeners = new Set(); // the real one ignores the same function twice, too
+    #body = "";
+    get responseText() {
+      return this.#body;
+    }
+    get response() {
+      return this.responseType === "json" ? JSON.parse(this.#body) : this.#body;
+    }
+    open() {
+      this.#body = "";
+      this.readyState = 1;
+    }
+    send() {}
+    addEventListener(_type, fn) {
+      this.listeners.add(fn);
+    }
+    answer(data) {
+      this.#body = JSON.stringify(data);
+      this.readyState = 4;
+      for (const fn of this.listeners) fn.call(this);
+    }
+  };
+}
+
+const PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
+
+test("a player request over XHR is cleaned, as text and as JSON", () => {
+  const w = runScriptlet({ xhrClass: fakeXHR() });
+  for (const type of ["", "json"]) {
+    const xhr = new w.XMLHttpRequest();
+    xhr.open("POST", PLAYER_URL);
+    xhr.responseType = type;
+    xhr.send();
+    xhr.answer(playerResponse());
+    const got = type === "json" ? xhr.response : JSON.parse(xhr.responseText);
+    assert.equal("adPlacements" in got, false);
+    assert.equal(got.videoDetails.videoId, "dQw4w9WgXcQ");
+  }
+});
+
+test("a reused XHR gives the new answer, not the last one that was cleaned", () => {
+  const w = runScriptlet({ xhrClass: fakeXHR() });
+  const xhr = new w.XMLHttpRequest();
+  xhr.open("POST", PLAYER_URL);
+  xhr.send();
+  xhr.answer(playerResponse());
+  assert.equal(JSON.parse(xhr.responseText).videoDetails.videoId, "dQw4w9WgXcQ");
+
+  xhr.open("GET", "https://www.youtube.com/api/other");
+  assert.equal(xhr.responseText, "", "nothing has arrived yet");
+  xhr.send();
+  xhr.answer({ other: true });
+  assert.deepEqual(JSON.parse(xhr.responseText), { other: true });
+  assert.deepEqual(JSON.parse(xhr.response), { other: true });
+
+  // Back to the player, with nothing in it to clean this time.
+  xhr.open("POST", PLAYER_URL);
+  xhr.send();
+  xhr.answer({ videoDetails: { videoId: "second" } });
+  assert.equal(JSON.parse(xhr.responseText).videoDetails.videoId, "second");
+});
+
+test("an XHR sent many times is read once per answer", () => {
+  const w = runScriptlet({ xhrClass: fakeXHR() });
+  const xhr = new w.XMLHttpRequest();
+  for (let i = 0; i < 5; i++) {
+    xhr.open("POST", PLAYER_URL);
+    xhr.send();
+    xhr.answer(playerResponse());
+  }
+  assert.equal(xhr.listeners.size, 1);
+  assert.equal(w.__sieveYouTubeAdFilter.stats.xhrCleaned, 5);
+});
+
 // --- the marker -------------------------------------------------------------
 
 test("the scriptlet leaves a marker so its presence can be confirmed in a tab", () => {

@@ -90,6 +90,66 @@ test("validateListEntry accepts the good forms and names the bad ones", () => {
   assert.equal(KP.validateListEntry("title/Example/y").ok, false);
 });
 
+// The clock runs on while a busy computer does something else. A good pattern
+// was refused for that, and a saved one stopped blocking on the page it hit.
+test("a pause while a pattern is being tried does not make it a slow one", () => {
+  const clocks = [[performance, performance.now], [Date, Date.now]]; // it uses whichever it has
+  let calls = 0;
+  let jump = 0;
+  for (const [clock, real] of clocks) {
+    clock.now = () => {
+      if (++calls % 4 === 0) jump += 40; // every other run is interrupted
+      return real.call(clock) + jump;
+    };
+  }
+  try {
+    assert.equal(KP.validateListEntry("/example\\.(net|org)/").ok, true);
+    assert.ok(calls > 4, "the clock was read");
+    assert.match(KP.validateListEntry("/(a+)+$/").error, /too slow/i);
+  } finally {
+    for (const [clock, real] of clocks) clock.now = real;
+  }
+});
+
+// The check looks for a repeat inside a repeat by trying runs of characters,
+// and it only ever tried letters: the same trap with digits or spaces was saved
+// and froze the page.
+test("a pattern that is slow on digits, spaces or dashes is refused too", () => {
+  for (const slow of ["/(\\d+)+$/", "/(\\s+)+$/", "/(-+)+$/", "title/(\\d+)+$/"]) {
+    assert.match(KP.validateListEntry(slow).error || "accepted", /too slow/i, slow);
+  }
+  for (const fine of ["/\\b\\d{3}-\\d{4}\\b/", "/^https?:\\/\\/[^/]+\\.(ru|cn)\\//"]) {
+    assert.equal(KP.validateListEntry(fine).ok, true, fine);
+  }
+});
+
+// One entry the browser refuses freezes the whole list where it stood, so what
+// is typed is turned into what an address really looks like.
+test("names and paths outside plain ASCII become what the browser asks for", () => {
+  const parts = (entry) => {
+    assert.equal(KP.validateListEntry(entry).ok, true, `expected ${entry} to be accepted`);
+    const { kind, host, tld, path } = KP.parseListEntry(entry);
+    return kind === "tld" ? tld : host + path;
+  };
+  assert.equal(parts("münchen.de"), "xn--mnchen-3ya.de");
+  assert.equal(parts("*.münchen.de"), "xn--mnchen-3ya.de");
+  assert.equal(parts("https://WWW.München.de/Café"), "xn--mnchen-3ya.de/caf%c3%a9");
+  assert.equal(parts(".рф"), "xn--p1ai");
+  assert.equal(parts("example.com/café/*"), "example.com/caf%c3%a9/*");
+  assert.doesNotThrow(() => KP.validateListEntry("example.com/\ud800"), "half of an emoji");
+
+  const rules = KP.compileList(["münchen.de", "example.com/café"]);
+  assert.equal(KP.matchCompiledUrl(rules, new URL("https://www.münchen.de/x").href), "münchen.de");
+  assert.equal(KP.matchCompiledUrl(rules, new URL("https://example.com/café").href), "example.com/café");
+});
+
+test("a dot at the end of a site is dropped, and never turns it into an ending", () => {
+  const parsed = KP.parseListEntry("example.com.");
+  assert.equal(parsed.host, "example.com");
+  assert.equal(KP.matchCompiledUrl(KP.compileList(["example.com."]), "https://example.com/"), "example.com.");
+  assert.equal(KP.validateListEntry("com.").ok, false, "not every site under .com");
+});
+
 // --- matching --------------------------------------------------------------
 
 const compiled = KP.compileList([
@@ -119,6 +179,21 @@ test("a path entry blocks only under that path", () => {
   assert.equal(KP.matchCompiledUrl(compiled, "https://example.com/adult/x"), "example.com/adult/*");
   assert.equal(KP.matchCompiledUrl(compiled, "https://example.com/news"), null);
   assert.equal(KP.matchCompiledUrl(compiled, "https://example.com/"), null);
+});
+
+// Entries are saved in lower case, and paths are not.
+test("a path matches whatever case the page writes it in", () => {
+  const rules = KP.compileList(["example.com/Path"]);
+  assert.equal(KP.matchCompiledUrl(rules, "https://example.com/Path"), "example.com/Path");
+  assert.equal(KP.matchCompiledUrl(rules, "https://example.com/PATH"), "example.com/Path");
+  assert.equal(KP.matchCompiledUrl(rules, "https://example.com/other"), null);
+});
+
+test("the allowlist covers a site and its subdomains, and nothing that merely ends the same way", () => {
+  const list = ["example.com"];
+  for (const host of ["example.com", "www.example.com", "a.b.example.com"]) assert.equal(KP.hostInList(host, list), true, host);
+  for (const host of ["notexample.com", "example.com.evil.test", "com", ""]) assert.equal(KP.hostInList(host, list), false, host);
+  assert.equal(KP.hostInList("example.com", undefined), false);
 });
 
 test("a TLD entry covers every site under it, and does not leak into other TLDs", () => {

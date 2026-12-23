@@ -129,9 +129,11 @@ globalThis.chrome = {
 };
 
 // Let the tracker's promise chains drain. Everything it does is microtask or
-// resolved-promise work, so a handful of macrotask turns is plenty.
+// resolved-promise work, so a handful of macrotask turns is plenty. setImmediate
+// is a macrotask turn without a timer's wait: setTimeout(0) is rounded up to
+// about 15 ms on Windows, which made this file take a minute.
 async function settle(turns = 8) {
-  for (let i = 0; i < turns; i++) await new Promise((r) => setTimeout(r, 0));
+  for (let i = 0; i < turns; i++) await new Promise((r) => setImmediate(r));
 }
 
 const HEARTBEAT = "sieveUsageHeartbeat";
@@ -211,9 +213,20 @@ async function linger(minutes) {
   }
 }
 
-// Import once; the module wires its listeners on load, like the real worker.
+// The module wires its listeners on load, like the real worker.
 await import("../background/usage-tracker.js");
 await settle();
+
+// What Chrome does to a quiet worker: kill it, and load the module again for the
+// next event. Only the module's own memory goes; both storage areas and the
+// alarms belong to the browser. The event is delivered as soon as the module has
+// loaded, before anything it started on load has finished.
+let restarts = 0;
+async function wakeWith(list, ...args) {
+  for (const fns of Object.values(listeners)) fns.length = 0;
+  await import(`../background/usage-tracker.js?restart=${++restarts}`);
+  await fire(list, ...args);
+}
 
 // --- the off state -------------------------------------------------------
 
@@ -365,6 +378,128 @@ test("walking away is trimmed back to roughly when the input stopped", async () 
   world.lastInputTs = nowMs;
   await fire(listeners.idleChanged, "active");
   assert.ok(session.get("usageOpenSegment"), "returning restarts the clock");
+});
+
+// The worker sleeps after thirty seconds and the heartbeat comes once a minute,
+// so in Chrome nearly every heartbeat meets a freshly loaded module. Loading it
+// must not bank the open segment, or there is nothing left to trim.
+test("walking away is trimmed just the same when the worker restarts every minute", async () => {
+  await fresh();
+  for (let i = 0; i < 26; i++) {
+    advance(MIN);
+    world.lastInputTs = nowMs;
+    await wakeWith(listeners.alarm, { name: HEARTBEAT });
+  }
+  for (let i = 0; i < 3; i++) {
+    advance(MIN);
+    await wakeWith(listeners.alarm, { name: HEARTBEAT });
+  }
+  advance(MIN);
+  await wakeWith(listeners.idleChanged, "idle");
+
+  assert.equal(todayRow().d["youtube.com"], 27 * MIN, "26 minutes, and one of grace");
+  assert.equal(session.get("usageOpenSegment"), undefined, "the clock is stopped");
+});
+
+test("a worker restart loses nothing and counts nothing twice", async () => {
+  await fresh();
+  for (let i = 0; i < 12; i++) {
+    advance(MIN);
+    world.lastInputTs = nowMs;
+    await wakeWith(listeners.alarm, { name: HEARTBEAT });
+  }
+  await fire(listeners.message, { type: "SIEVE_USAGE_FLUSH" }, {}, () => {});
+  assert.equal(todayRow().d["youtube.com"], 12 * MIN);
+  assert.equal(todayRow().t, 12 * MIN);
+});
+
+// A short sleep is the one a heartbeat could paper over: the segment is still
+// young, so nothing banks it, and stamping it would vouch for the gap.
+test("a machine asleep for a few minutes is not credited for them", async () => {
+  await fresh();
+  await browse(1);
+  advance(3 * MIN + 30000); // asleep, then woken: no heartbeat in between
+  await wakeWith(listeners.alarm, { name: HEARTBEAT });
+  await fire(listeners.message, { type: "SIEVE_USAGE_FLUSH" }, {}, () => {});
+  assert.equal(todayRow().d["youtube.com"], 3 * MIN, "the last seen minute, and the grace after it");
+});
+
+// --- private windows ------------------------------------------------------
+
+test("a private window is never counted", async () => {
+  await fresh();
+  resetStore(); // whatever enabling opened on the ordinary tab
+  world.activeTab = { id: 30, url: "https://private.example/", active: true, incognito: true };
+  await fire(listeners.tabActivated, { tabId: 30 });
+  await browse(8);
+  await fire(listeners.tabUpdated, 30, { url: "https://private.example/2" }, world.activeTab);
+  await browse(8);
+  await fire(listeners.message, { type: "SIEVE_USAGE_FLUSH" }, {}, () => {});
+
+  assert.deepEqual(usage(), {}, "nothing about it reaches the disk");
+  assert.equal(session.get("usageOpenSegment"), undefined, "nor the open segment");
+});
+
+test("moving to a private window stops the clock on the page left behind", async () => {
+  await fresh();
+  await browse(3);
+
+  world.windowId = 2;
+  world.activeTab = { id: 30, url: "https://private.example/", active: true, incognito: true };
+  await fire(listeners.focusChanged, 2);
+  assert.equal(session.get("usageOpenSegment"), undefined, "the open segment is closed");
+  await browse(20);
+  assert.deepEqual(todayRow().d, { "youtube.com": 3 * MIN }, "only the time before the move");
+
+  // The same move with the event lost: the next heartbeat has to notice.
+  world.windowId = 1;
+  world.activeTab = { id: 10, url: "https://www.youtube.com/watch?v=abc", active: true };
+  await fire(listeners.focusChanged, 1);
+  world.windowId = 2;
+  world.activeTab = { id: 30, url: "https://private.example/", active: true, incognito: true };
+  await browse(20);
+  assert.equal(session.get("usageOpenSegment"), undefined);
+  assert.deepEqual(Object.keys(todayRow().d), ["youtube.com"]);
+  assert.ok(todayRow().t <= 4 * MIN, "at most the minute before the heartbeat");
+});
+
+// --- watching without touching anything -----------------------------------
+
+test("a video watched without touching anything counts until it stops", async () => {
+  await fresh();
+  await browse(5);
+  world.activeTab.audible = true;
+  await linger(4);
+  await fire(listeners.idleChanged, "idle"); // no input for four minutes
+  assert.ok(session.get("usageOpenSegment"), "a playing video keeps the clock running");
+  await linger(58); // ends between two banked chunks, so there is a tail to lose
+
+  world.activeTab.audible = false; // it ended, and nobody came back
+  await linger(120);
+  assert.equal(todayRow().d["youtube.com"], 67 * MIN, "the hour of video, and nothing after it");
+  assert.equal(session.get("usageOpenSegment"), undefined);
+});
+
+test("sound counts only from the page in front, and never behind a lock screen", async () => {
+  await fresh();
+  await browse(10);
+  world.activeTab.audible = true;
+  world.locked = true;
+  await fire(listeners.idleChanged, "locked");
+  assert.equal(todayRow().t, 10 * MIN, "locking stops the clock whatever is playing");
+  await linger(30);
+  assert.equal(todayRow().t, 10 * MIN);
+
+  // Back, on a silent page. Music in a tab behind it is not the page in front,
+  // so walking away from here is still walking away.
+  world.locked = false;
+  world.lastInputTs = nowMs;
+  world.activeTab = { id: 11, url: "https://en.wikipedia.org/wiki/Sieve", active: true, audible: false };
+  await fire(listeners.idleChanged, "active");
+  await linger(4);
+  await fire(listeners.idleChanged, "idle");
+  assert.equal(session.get("usageOpenSegment"), undefined);
+  assert.ok(todayRow().d["en.wikipedia.org"] <= 2 * MIN);
 });
 
 test("a locked screen stops the clock at once, with no grace", async () => {

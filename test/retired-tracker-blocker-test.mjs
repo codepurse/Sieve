@@ -48,10 +48,15 @@ function reset() {
 
 // The ad blocker is imported too, for its band; it only registers listeners at
 // import time, hence onStartup, getURL and onChanged.
+let ruleWrites = 0;
 globalThis.chrome = {
   runtime: { onInstalled: { addListener() {} }, onStartup: { addListener() {} }, getURL: (p) => p },
   declarativeNetRequest: {
-    updateDynamicRules: async ({ removeRuleIds = [] }) => removeRuleIds.forEach((id) => dynamicRules.delete(id)),
+    getDynamicRules: async () => [...dynamicRules.keys()].map((id) => ({ id })),
+    updateDynamicRules: async ({ removeRuleIds = [] }) => {
+      ruleWrites++;
+      removeRuleIds.forEach((id) => dynamicRules.delete(id));
+    },
   },
   storage: {
     local: {
@@ -68,6 +73,7 @@ globalThis.chrome = {
 };
 
 const retired = await import("../background/retired-tracker-blocker.js");
+const { forgetBands } = await import("../background/dnr-bands.js");
 const { AD_TRACKER_GROUPS } = await import("../background/ad-tracker-blocker.js");
 
 test("its band ends exactly where the ad networks' begins", () => {
@@ -103,10 +109,13 @@ test("its Dashboard counter leaves the history; the ad-network counter and the r
 
 test("on a profile that never had it, it changes nothing and throws nothing", async () => {
   reset();
+  forgetBands(); // a fresh worker, on a profile with other rules
+  ruleWrites = 0;
   dynamicRules = new Map([[1001, "gambling"], [190000, "ad network"]]);
   store = { ssAdNetworkEnabled: false, sieveStats: { "2026-10-28": { gambling: 1 } } };
   await retired.clearRetiredTrackerBlocker();
   assert.deepEqual([...dynamicRules.keys()], [1001, 190000]);
+  assert.equal(ruleWrites, 0, "a write that removes nothing still costs seconds: see background/dnr-bands.js");
   assert.deepEqual(store, { ssAdNetworkEnabled: false, sieveStats: { "2026-10-28": { gambling: 1 } } });
 });
 

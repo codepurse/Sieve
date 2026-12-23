@@ -719,6 +719,32 @@ const CASES = [
     },
   },
   {
+    // An address with an escape of its own that is not UTF-8 (an old site's
+    // "café"), first on the page, behind DuckDuckGo's redirect. Decoding it a
+    // second time threw, and left every result after it unfiltered.
+    id: "duckduckgo-html-percent", host: "html.duckduckgo.com", url: "/html/?q=test&pc=1",
+    body: page("test at DuckDuckGo", `<div id="links" class="results">${
+      [["https://www.yale.edu/caf%E9", "Yale"], ...SOURCES].map((s) => ddgHtmlResult(s, true)).join("")}</div>`, "h2"),
+    check: (r) => {
+      const t = r.byTitle || {};
+      eq(t.Yale, "c1", "duckduckgo-html-percent: the address with an escape in it is read");
+      eq(t["Cheap Deals"], "hidden", "duckduckgo-html-percent: and so are the results after it");
+    },
+  },
+  {
+    // A blocked site that is also allowed opens, so its result is no dead end.
+    // The user's own search rules are a separate wish, and still apply to one.
+    id: "duckduckgo-allowlist", host: "duckduckgo.com", url: "/?q=test&al=1",
+    body: page("example at DuckDuckGo", DDG.match(/<ol class="react-results--main">[\s\S]*?<\/ol>/)[0], "h2", undefined,
+      { allowlist: ["blocked-example.com", "junk.cyou"] }),
+    check: (r) => {
+      const t = r.byTitle || {};
+      eq(t["Blocked Site"], "seen", "duckduckgo-allowlist: an allowed site is not hidden by the Blocked list");
+      eq(t["Cheap Deals"], "hidden", "duckduckgo-allowlist: a search rule still hides one");
+      eq(r.notice, "Sieve hid 1 result", "duckduckgo-allowlist: and the count agrees");
+    },
+  },
+  {
     id: "duckduckgo-images-blocklist", host: "duckduckgo.com", url: "/?q=test&ia=images&iax=images&cb=1",
     body: BLOCKLIST_PAGE(IMAGES_GRID, "h3"), check: (r) => checkBlocklist("duckduckgo-images-blocklist", r),
   },

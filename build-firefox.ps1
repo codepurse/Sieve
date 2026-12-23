@@ -64,6 +64,9 @@ $RuntimeFiles   = @(
 # or the extension is broken. Verified after copy.
 $RequiredAssets = @(
     "background\service-worker.js",
+    "background\dnr-bands.js",
+    "background\gambling-blocker.js",
+    "background\list-refresh.js",
     "background\ad-tracker-stats.js",
     "background\retired-tracker-blocker.js",
     "pro\features.js",

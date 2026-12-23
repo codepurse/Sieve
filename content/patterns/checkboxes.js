@@ -12,10 +12,15 @@
 
   const MARKETING_KEYWORDS = [
     "subscribe", "subscription", "newsletter", "marketing", "offers",
-    "promotional", "promotions", "updates", "deals", "emails", "email",
-    "notifications", "sms", "text", "messages", "announcements",
-    "consent", "agree to receive", "keep me informed", "special offers",
+    "promotional", "promotions", "deals", "announcements",
+    "consent", "agree to receive", "keep me informed",
   ];
+
+  // How a message would reach you. On its own that is just a setting — "Email
+  // John when this is done" — so it counts only beside a word that says it is
+  // you being signed up for it.
+  const CHANNEL_WORDS = ["updates", "emails", "email", "notifications", "sms", "text", "messages"];
+  const SIGNUP_WORDS = ["send me", "receive", "sign me up", "keep me", "contact me", "notify me", "yes", "like to", "want to"];
 
   const BADGE_TEXT = "pre-checked";
 
@@ -57,9 +62,9 @@
     // WHOLE WORDS: "text" is one of the keywords and is inside "context",
     // "textile" and "next". See the note beside hasWord() in
     // content/dark-patterns.js.
-    const haystack = textSources.join(" ").toLowerCase();
-    if (ctx && ctx.hasAnyWord) return ctx.hasAnyWord(haystack, MARKETING_KEYWORDS);
-    return MARKETING_KEYWORDS.some((kw) => haystack.includes(kw));
+    const haystack = textSources.join(" ");
+    const has = (words) => ctx.hasAnyWord(haystack, words);
+    return has(MARKETING_KEYWORDS) || (has(CHANNEL_WORDS) && has(SIGNUP_WORDS));
   }
 
   function addBadge(checkbox) {
@@ -130,11 +135,6 @@
     if (!hasMarketingContext(checkbox, ctx)) return;
     ctx.mark(checkbox, TYPE);
 
-    if (typeof ctx.tell !== "function") {
-      flag(checkbox);
-      ctx.report(TYPE, 1);
-      return;
-    }
     const label = getLabelFor(checkbox);
     const words = ((label && label.textContent) || "").trim().replace(/\s+/g, " ").slice(0, 90);
     ctx.tell(checkbox, {

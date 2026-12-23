@@ -328,10 +328,12 @@ html.sv-yt-hide-infocards .iv-branding {
 
 /* ==========================================================================
    Black & white — drains the colour that makes the page feel urgent. Applied
-   to ytd-app rather than <html> so YouTube's own fixed overlays stay put. The
-   video greys out too; that's the point.
+   to <html> and nothing below it: a filter on any other element makes that
+   element the frame its fixed children are placed in, so on ytd-app YouTube's
+   top bar scrolled away with the page. The root is the one exception. The video
+   greys out too; that's the point.
    ========================================================================== */
 
-html.sv-yt-bw ytd-app {
+html.sv-yt-bw {
   filter: grayscale(1);
 }

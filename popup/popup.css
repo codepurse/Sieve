@@ -828,6 +828,11 @@ body {
   cursor: pointer;
 }
 
+.toggle-error {
+  font-size: 12px;
+  color: var(--danger);
+}
+
 .toggle-desc {
   font-size: 12px;
   color: var(--ink-3);

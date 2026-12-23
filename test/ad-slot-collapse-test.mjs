@@ -181,6 +181,13 @@ test("a box with anything in it is left alone", () => {
   assert.equal(api.isEmptySlot(el({ cls: "ad-slot", media: [frame(0, 0)] })), true);
 });
 
+test("a box with a picture as its background is left alone", () => {
+  const { api } = makeSandbox();
+  const cs = { display: "block", visibility: "visible", backgroundImage: 'url("/car.jpg")' };
+  assert.equal(api.isEmptySlot(el({ cls: "ad-photo", cs })), false);
+  assert.equal(api.isEmptySlot(el({ cls: "ad-photo", cs: { ...cs, backgroundImage: "none" } })), true);
+});
+
 test("a slot still holding its inline ad script counts as empty", () => {
   // The regression a real browser found and this harness had missed. A blocked
   // slot usually still contains the <script> that was going to fill it, and

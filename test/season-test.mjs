@@ -97,7 +97,7 @@ test("the choice is kept as Sieve keeps the theme: a storage key and a first-pai
   assert.equal(Season.CACHE_KEY, "sieve.uiChristmas");
   const options = read("options/options.js");
   assert.match(options, /uiChristmas: null,/, "Settings reads it in its one batched read; nothing kept follows the calendar");
-  assert.match(options, /setupChristmas\(store\);/);
+  assert.match(options, /part\(setupChristmas, store\);/);
   assert.match(options, /choice = S\.choose\(toggle\.checked, new Date\(\)\);/, "the switch keeps a choice for this Christmas");
   assert.match(options, /toggle\.checked = S\.isOn\(choice, new Date\(\)\);/, "and shows whether it is on now");
   assert.match(options, /localStorage\.setItem\(S\.CACHE_KEY, JSON\.stringify\(choice\)\)/, "and writes the copy the first paint reads");

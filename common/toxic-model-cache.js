@@ -90,24 +90,69 @@
     return canonical.startsWith(CANONICAL_BASE) ? canonical.slice(CANONICAL_BASE.length) : canonical;
   }
 
-  // Fetches one file, trying each mirror in turn. Only the last failure is
-  // reported, since that is the one the user can act on — but every attempt is
-  // logged so a mirror going bad is visible rather than merely slow.
-  async function fetchFromMirrors(relPath) {
+  // The weight shards a model.json names. Throws if it is not a model.json at
+  // all: a login page or a filter's block page arrives as a perfectly good 200.
+  async function shardsOf(body, relPath) {
+    let shards = [];
+    try {
+      const json = JSON.parse(await body.text());
+      shards = (json.weightsManifest || []).flatMap((w) => w.paths || []);
+    } catch {
+      // Not JSON. Reported below, like JSON that is something else.
+    }
+    if (shards.length === 0) throw new Error(relPath + " is not a model file");
+    return shards;
+  }
+
+  // Fetches one file and checks it, trying each mirror in turn: a mirror that
+  // answers with the wrong file has failed just as much as one that does not
+  // answer. Only the last failure is reported, since that is the one the user
+  // can act on — but every attempt is logged so a mirror going bad is visible
+  // rather than merely slow. onBytes is told of each chunk, and gets a negative
+  // count when an attempt is thrown away.
+  async function fetchFromMirrors(relPath, onBytes = () => {}) {
+    const expected = EXPECTED_BYTES[relPath] || 0;
     let lastError = null;
     for (const base of MIRRORS) {
       const url = base + relPath;
+      let counted = 0;
       try {
         const res = await fetch(url);
-        if (!res.ok) {
-          lastError = new Error(relPath + " HTTP " + res.status);
-          console.warn("[Sieve] mirror returned HTTP " + res.status + ": " + url);
-          continue;
+        if (!res.ok) throw new Error(relPath + " HTTP " + res.status);
+
+        // Stream so we can count bytes for the progress bar.
+        const reader = res.body.getReader();
+        const chunks = [];
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          counted += value.length;
+          onBytes(value.length);
         }
-        return res;
+        const body = new Blob(chunks);
+
+        // A short file must not be cached. A truncated weight shard still loads
+        // as a model — it just behaves wrongly, which is far harder to notice
+        // than a failed download and impossible for a user to diagnose.
+        if (expected > 0 && body.size !== expected) {
+          throw new Error(
+            relPath + " is the wrong size (" + body.size + " bytes, expected " + expected + ")"
+          );
+        }
+        if (relPath.endsWith("/model.json")) await shardsOf(body, relPath);
+
+        // Rebuild a Response from the bytes, preserving content-type so TF.js
+        // reads model.json / weight shards correctly in Step 7.
+        const headers = new Headers();
+        const ct = res.headers.get("content-type");
+        if (ct) headers.set("content-type", ct);
+        headers.set("content-length", String(body.size));
+        return new Response(body, { status: 200, headers });
       } catch (err) {
         lastError = err;
-        console.warn("[Sieve] mirror unreachable: " + url + " (" + (err && err.message) + ")");
+        if (counted) onBytes(-counted);
+        console.warn("[Sieve] mirror failed: " + url + " (" + (err && err.message) + ")");
       }
     }
     throw lastError || new Error("No mirror could serve " + relPath);
@@ -116,16 +161,27 @@
   // Read a model.json (from cache if present, else network) and return its URL +
   // the URLs of its weight shards. `allowNetwork=false` makes this fully offline.
   async function modelFiles(cache, dir, allowNetwork) {
-    const modelJsonUrl = canonicalUrl(dir + "/model.json");
-    let res = await cache.match(modelJsonUrl);
-    if (!res) {
-      if (!allowNetwork) return null;
-      res = await fetchFromMirrors(dir + "/model.json");
-      await cache.put(modelJsonUrl, res.clone());
+    const relPath = dir + "/model.json";
+    const modelJsonUrl = canonicalUrl(relPath);
+    const files = (shards) => ({
+      modelJsonUrl,
+      shardUrls: shards.map((s) => canonicalUrl(dir + "/" + s)),
+    });
+
+    const cached = await cache.match(modelJsonUrl);
+    if (cached) {
+      try {
+        return files(await shardsOf(await cached.blob(), relPath));
+      } catch {
+        // A bad copy, kept by a version that stored the file before reading it.
+        // Left in place it fails every later download too, so replace it.
+        if (allowNetwork) await cache.delete(modelJsonUrl);
+      }
     }
-    const json = await res.clone().json();
-    const shards = (json.weightsManifest || []).flatMap((w) => w.paths || []);
-    return { modelJsonUrl, shardUrls: shards.map((s) => canonicalUrl(dir + "/" + s)) };
+    if (!allowNetwork) return null;
+    const res = await fetchFromMirrors(relPath);
+    await cache.put(modelJsonUrl, res.clone());
+    return files(await shardsOf(await res.blob(), relPath));
   }
 
   // Full list of every URL that makes up the model.
@@ -133,7 +189,7 @@
     const urls = [];
     for (const m of MODELS) {
       const f = await modelFiles(cache, m.dir, allowNetwork);
-      if (!f) return null; // offline check: a model.json is missing → not ready
+      if (!f) return null; // offline check: a model.json is missing or bad → not ready
       urls.push(f.modelJsonUrl);
       for (const e of m.extras) urls.push(canonicalUrl(m.dir + "/" + e));
       urls.push(...f.shardUrls);
@@ -200,39 +256,11 @@
         report();
         continue;
       }
-      const rel = relPathOf(u);
-      const res = await fetchFromMirrors(rel);
-      const expected = EXPECTED_BYTES[rel] || 0;
-
-      // Stream so we can count bytes for the progress bar.
-      const reader = res.body.getReader();
-      const chunks = [];
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        loaded += value.length;
+      const res = await fetchFromMirrors(relPathOf(u), (n) => {
+        loaded += n;
         report();
-      }
-
-      // Rebuild a Response from the bytes, preserving content-type so TF.js
-      // reads model.json / weight shards correctly in Step 7.
-      const body = new Blob(chunks);
-
-      // A short file must not be cached. A truncated weight shard still loads
-      // as a model — it just behaves wrongly, which is far harder to notice
-      // than a failed download and impossible for a user to diagnose.
-      if (expected > 0 && body.size !== expected) {
-        throw new Error(
-          rel + " is the wrong size (" + body.size + " bytes, expected " + expected + ")"
-        );
-      }
-
-      const headers = new Headers();
-      const ct = res.headers.get("content-type");
-      if (ct) headers.set("content-type", ct);
-      headers.set("content-length", String(body.size));
-      await cache.put(u, new Response(body, { status: 200, headers }));
+      });
+      await cache.put(u, res);
     }
     return true;
   }

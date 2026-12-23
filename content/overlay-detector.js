@@ -51,7 +51,6 @@
   let pending = new Set(); // a Set: the same element re-styled twice is one candidate
   let throttleTimer = null;
   let wantFullScan = false; // the queue overflowed; sweep the document instead
-  let removedCount = 0; // surfaced to the popup in Step 5
 
   // ---------------------------------------------------------------------------
   // Settings
@@ -181,7 +180,9 @@
   function isHijackOverlay(el) {
     const cs = safeStyle(el);
     if (!cs) return false;
-    if (cs.display === "none" || cs.visibility === "hidden") return false;
+    // (pointer-events:none cannot catch a click: that is a lightbox waiting to
+    // be opened, or a decoration.)
+    if (cs.display === "none" || cs.visibility === "hidden" || cs.pointerEvents === "none") return false;
 
     // b) see-through
     if (!isSeeThrough(cs)) return false;
@@ -230,7 +231,6 @@
   function removeOverlay(el) {
     try {
       el.remove();
-      removedCount++;
       // Never silent — surface every removal so a mistaken one can be spotted.
       console.warn("[Sieve] Removed a transparent click-hijack overlay:", describe(el));
       return true;
@@ -379,21 +379,6 @@
       applyEnabled();
     });
   }
-
-  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (!message) return false;
-    if (message.type === "GET_OVERLAY_REMOVED_COUNT") {
-      sendResponse({ count: removedCount });
-      return false;
-    }
-    if (message.type === "SET_MODULE_STATE" && message.key === ENABLED_KEY) {
-      enabled = !!message.enabled;
-      applyEnabled();
-      sendResponse({ ok: true });
-      return false;
-    }
-    return false;
-  });
 
   // ---------------------------------------------------------------------------
   // Entry point

@@ -27,12 +27,15 @@ function localDateStr(d = new Date()) {
 // updates from multiple content scripts do not lose increments.
 let statsWriteChain = Promise.resolve();
 
+// The caller hears about a failure; the chain does not. Keeping the rejected
+// promise AS the chain made every later write skip its turn and fail with the
+// same old error, until the worker happened to restart.
 function enqueueStatsWrite(fn) {
-  statsWriteChain = statsWriteChain.then(fn).catch((err) => {
+  const run = statsWriteChain.then(fn);
+  statsWriteChain = run.catch((err) => {
     console.error("[Sieve Stats] stats write failed:", err);
-    throw err;
   });
-  return statsWriteChain;
+  return run;
 }
 
 async function readAllStats() {
@@ -108,7 +111,7 @@ function scheduleFlush() {
   if (flushTimer !== null) return;
   flushTimer = setTimeout(() => {
     flushTimer = null;
-    flushStatsNow();
+    flushStatsNow().catch(() => {}); // already logged by the chain
   }, FLUSH_DELAY_MS);
 }
 
@@ -224,7 +227,7 @@ export function installStatsListener() {
   // to happen; without this, up to five seconds of counts would be lost every
   // time the worker went idle.
   chrome.runtime.onSuspend?.addListener(() => {
-    flushStatsNow();
+    flushStatsNow().catch(() => {});
   });
 }
 
@@ -251,10 +254,17 @@ function nextMidnight() {
 // a month can still be counted after its days are gone: a month's total is its
 // folded days plus the daily buckets still here, and a day is only ever in one
 // of the two. Only counts are kept, never anything about a site.
+//
+// In the write chain like every other write, so a count landing at midnight
+// cannot fall between this reading the stats and writing them back.
 async function pruneOldStats() {
   // Land the buffer first, or a prune would read stats that do not yet include
   // the pending counts and write back a version missing them.
   await flushStatsNow();
+  return enqueueStatsWrite(pruneStoredStats);
+}
+
+async function pruneStoredStats() {
   const stats = await readAllStats();
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - STATS_RETENTION_DAYS);

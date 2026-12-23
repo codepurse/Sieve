@@ -4,7 +4,7 @@
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![Manifest V3](https://img.shields.io/badge/Manifest-V3-blue.svg)
-![Version](https://img.shields.io/badge/version-1.0.0-green.svg)
+![Version](https://img.shields.io/badge/version-1.6.3-green.svg)
 ![Runs on-device](https://img.shields.io/badge/privacy-100%25%20on--device-brightgreen.svg)
 
 Sieve blocks the stuff that makes the internet feel hostile — scams, gambling,
@@ -59,7 +59,9 @@ Sieve is built to be trustworthy by design:
 
 - **No account, no sign-up, no telemetry, no tracking.** Sieve only *downloads*
   files (blocklists, the optional toxicity model, and a settings-page announcement
-  check) — it never uploads anything about you. See [PRIVACY.md](PRIVACY.md).
+  check) — it never uploads anything about you. Two things do ask another server a
+  question: a short link you click is looked up with its own shortener, and a
+  Supporter licence key is checked with the shop. See [PRIVACY.md](PRIVACY.md).
 - **All processing is local**, including the optional toxicity model.
 - Settings and stats live only in your browser's local storage.
 - **Usage Insights is off by default.** Switch it on and Sieve keeps a local

@@ -291,3 +291,27 @@ test("a malformed stored row is read as empty instead of throwing", async () => 
   assert.deepEqual(days[0].domains, {});
   assert.equal(days[0].hours.length, 24);
 });
+
+// Every write waits for the one before it. A failure used to be handed down that
+// line, so one full disk stopped the counting until the worker was restarted.
+test("a write that fails tells its caller and does not fail the next one", async () => {
+  reset();
+  const start = Date.now() - 10 * MIN;
+  const span = (domain) => [{ domain, startTs: start, endTs: start + 5 * MIN }];
+
+  const { set } = chrome.storage.local;
+  const { error } = console;
+  console.error = () => {}; // the failure is logged, which is right but noisy here
+  chrome.storage.local.set = async () => {
+    throw new Error("QUOTA_BYTES quota exceeded");
+  };
+  try {
+    await assert.rejects(addSpans(span("lost.com")), /quota/);
+  } finally {
+    chrome.storage.local.set = set;
+    console.error = error;
+  }
+
+  await addSpans(span("kept.com"));
+  assert.deepEqual(mergeDays(await getUsageDays(2)).domains, { "kept.com": 5 * MIN });
+});

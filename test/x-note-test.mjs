@@ -111,5 +111,5 @@ test("folded once, it stays folded on the next visit", () => {
 
 test("the folded choice is read in the page's one batched storage read", () => {
   assert.match(JS, /wardenFolded: false,\s*\/\/[^\n]*\n\s*xNoteFolded: false,/);
-  assert.match(JS, /setupWardenLaunch\(\);\s*\/\/[^\n]*\n\s*setupXNote\(store\);/);
+  assert.match(JS, /part\(setupWardenLaunch\);\s*\/\/[^\n]*\n\s*part\(setupXNote, store\);/);
 });

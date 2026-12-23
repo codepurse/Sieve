@@ -12,7 +12,8 @@
 //
 //   wildcard, host only     requestDomains — all of them packed into a single
 //                           rule pair, which is what this list has always done
-//   wildcard with a path    urlFilter, one rule pair per entry
+//   wildcard with a path    urlFilter, one rule pair per entry (regexFilter if
+//                           the host itself starts with a star)
 //   whole TLD               regexFilter over the host, PAGES ONLY
 //   regex over the address  regexFilter, one rule pair per entry
 //   regex over the title    no rule — a title does not exist until the page has
@@ -47,6 +48,12 @@ export async function buildCustomBlockRules(entries, opts) {
   // instance across rules is a trap waiting for the day someone mutates it.
   const redirect = () => ({ type: "redirect", redirect: { extensionPath: redirectPath } });
 
+  // Chrome takes ASCII only, and refuses the whole update for one entry that is
+  // not. Hosts and paths are encoded when they are parsed, so what is left is a
+  // pattern with such a letter in it, which an address (always encoded) could
+  // not match anyway.
+  const isAscii = (text) => /^[\x00-\x7f]*$/.test(text);
+
   const hostDomains = [];
   const urlFilters = [];
   const regexFilters = []; // { regex, pagesOnly }
@@ -54,10 +61,26 @@ export async function buildCustomBlockRules(entries, opts) {
   for (const entry of list) {
     if (!KP.validateListEntry(entry).ok) continue;
     const parsed = KP.parseListEntry(entry);
+    const text = parsed.kind === "url" ? parsed.body : (parsed.host || "") + (parsed.path || "") + (parsed.tld || "");
+    if (parsed.kind !== "title" && parsed.kind !== "comment" && !isAscii(text)) {
+      warn("blocked sites: Chrome cannot match this entry, skipping it", entry);
+      continue;
+    }
 
     if (parsed.kind === "wildcard") {
       if (!parsed.path && parsed.host.indexOf("*") === -1) {
         hostDomains.push(parsed.host);
+      } else if (parsed.host.charAt(0) === "*") {
+        // "||*foo.com" is a filter Chrome refuses, and one refused rule takes
+        // the whole list down with it. So a host that opens with a star is
+        // written as a pattern: any letters within that one label, as the
+        // content script reads it.
+        const star = (text, any) => text.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, any);
+        const path = parsed.path ? star(parsed.path, ".*") + "$" : "([/?#]|$)";
+        regexFilters.push({
+          regex: "^https?://([^/?#]*\\.)?" + star(parsed.host, "[^./?#]*") + "(:\\d+)?" + path,
+          pagesOnly: false,
+        });
       } else {
         // "||host" already covers subdomains, the same way a host entry does.
         // A path with no trailing "*" is an exact path, so it gets the "|" end
@@ -79,6 +102,8 @@ export async function buildCustomBlockRules(entries, opts) {
     // 'title', 'comment', 'empty' — nothing for the network layer to do
   }
 
+  // Case-insensitive is said out loud on every filter below: entries are saved
+  // in lower case, and browsers changed their default along the way.
   const rules = [];
   let id = opts.idStart;
   let truncated = false;
@@ -105,13 +130,13 @@ export async function buildCustomBlockRules(entries, opts) {
       id: id++,
       priority: 1,
       action: redirect(),
-      condition: { urlFilter, resourceTypes: ["main_frame"] },
+      condition: { urlFilter, isUrlFilterCaseSensitive: false, resourceTypes: ["main_frame"] },
     });
     rules.push({
       id: id++,
       priority: 1,
       action: { type: "block" },
-      condition: { urlFilter, resourceTypes: opts.subresourceTypes },
+      condition: { urlFilter, isUrlFilterCaseSensitive: false, resourceTypes: opts.subresourceTypes },
     });
   }
 
@@ -125,14 +150,14 @@ export async function buildCustomBlockRules(entries, opts) {
       id: id++,
       priority: 1,
       action: redirect(),
-      condition: { regexFilter: regex, resourceTypes: ["main_frame"] },
+      condition: { regexFilter: regex, isUrlFilterCaseSensitive: false, resourceTypes: ["main_frame"] },
     });
     if (!pagesOnly) {
       rules.push({
         id: id++,
         priority: 1,
         action: { type: "block" },
-        condition: { regexFilter: regex, resourceTypes: opts.subresourceTypes },
+        condition: { regexFilter: regex, isUrlFilterCaseSensitive: false, resourceTypes: opts.subresourceTypes },
       });
     }
   }

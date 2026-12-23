@@ -72,9 +72,12 @@
       replacementStyle: "blanks",
       familySafe: false,
       customWords: [],
+      allowlist: [],
     });
+    // A site on the shared allowlist keeps its own words.
+    const allowed = typeof KeywordPattern !== "undefined" && KeywordPattern.hostInList(location.hostname, s.allowlist);
     return {
-      enabled: s.badLanguageEnabled,
+      enabled: s.badLanguageEnabled && !allowed,
       style: s.replacementStyle,
       familySafe: s.familySafe,
       customWords: s.customWords,
@@ -365,7 +368,7 @@
   }
 
   // --- Entry point: load settings, apply, and react to changes ------------
-  const WATCHED_KEYS = ["badLanguageEnabled", "replacementStyle", "familySafe", "customWords"];
+  const WATCHED_KEYS = ["badLanguageEnabled", "replacementStyle", "familySafe", "customWords", "allowlist"];
 
   async function init() {
     settings = await loadSettings();

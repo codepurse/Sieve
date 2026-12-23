@@ -10,6 +10,11 @@
 // real one and is left alone; one seen for the first time is unverified, and
 // the intervention ladder in content/dark-patterns.js decides what to do with
 // each.
+//
+// All of that is about SELLING. A countdown on a page that sells nothing — a
+// quiz, an exam, a queue — is only ever noted, never touched, even one that
+// restarted: starting an exam again gives you a fresh thirty minutes, and
+// hiding that clock would cost far more than any fake one.
 
 (() => {
   "use strict";
@@ -22,10 +27,12 @@
   const CUTOFF_RE =
     /\b(dispatch(?:ed|es)?|ships?|shipping|shipped|deliver(?:y|ed|s)?|arrives?|get it by|order within|order in the next)\b/i;
 
+  // Whole words, and no units of time: "minutes" is beside every countdown
+  // there is, and "now", "only" and "last" are beside most of the rest.
+  const SELLING_WORDS = ["offer", "offers", "sale", "deal", "deals", "discount", "discounts"];
   const URGENCY_WORDS = [
-    "offer", "hurry", "ends", "ending", "limited", "sale", "deal",
-    "discount", "expires", "expiring", "now", "today", "only", "last",
-    "minute", "minutes", "second", "seconds", "hour", "hours",
+    ...SELLING_WORDS, "hurry", "ends", "ending", "limited", "expires", "expiring",
+    "last chance", "today only", "order now", "buy now", "shop now", "act now",
   ];
 
   // Match "MM:SS", "HH:MM:SS", or "ends in N minutes/seconds/hours".
@@ -81,7 +88,7 @@
     return TIME_TEXT_RE.test(el.textContent || "");
   }
 
-  function hasUrgencyNearby(el) {
+  function hasWordsNearby(el, words) {
     // Look at this element plus up to two ancestors and a few siblings.
     const sources = [el];
     let node = el;
@@ -94,11 +101,7 @@
       if (sib !== el) sources.push(sib);
     }
 
-    for (const src of sources) {
-      const text = (src.textContent || "").toLowerCase();
-      if (URGENCY_WORDS.some((w) => text.includes(w))) return true;
-    }
-    return false;
+    return sources.some((src) => ctx.hasAnyWord(src.textContent, words));
   }
 
   // ---------------------------------------------------------------------------
@@ -122,8 +125,9 @@
     };
   }
 
-  function describe(verdict) {
+  function describe(verdict, selling) {
     const base = { type: TYPE, defuse: hide, done: "Hidden", cover: true };
+    if (!selling) base.maxLevel = ctx.LEVEL.NOTE;
     if (verdict && verdict.status === "restarted") {
       return {
         ...base,
@@ -156,6 +160,7 @@
 
   function confirmTimer(el, remainingSeconds) {
     if (ctx.isMarked(el)) return;
+    const selling = hasWordsNearby(el, SELLING_WORDS) || ctx.looksLikeShop();
 
     // Act on the smallest meaningful container. If the timer text is inline
     // inside a sentence, that is the text's own wrapper, not the paragraph.
@@ -173,14 +178,14 @@
     const seen = (seenThisLoad.get(sig) || 0) + 1;
     seenThisLoad.set(sig, seen);
     if (seen > 1 || !sig) {
-      ctx.tell(target, describe(null));
+      ctx.tell(target, describe(null, selling));
       return;
     }
 
     const deadline = Date.now() + remainingSeconds * 1000;
     ctx.observeClaim({ kind: "timer", sig, deadline }).then((verdict) => {
       if (!target.isConnected) return;
-      ctx.tell(target, describe(seenThisLoad.get(sig) > 1 ? null : verdict));
+      ctx.tell(target, describe(seenThisLoad.get(sig) > 1 ? null : verdict, selling));
     });
   }
 
@@ -256,7 +261,7 @@
 
     pending.delete(el);
 
-    if (currentValue < sample.firstValue && hasUrgencyNearby(el)) {
+    if (currentValue < sample.firstValue && hasWordsNearby(el, URGENCY_WORDS)) {
       confirmTimer(el, currentValue);
     } else {
       // Either it isn't decreasing, or there's no urgency language.
@@ -300,26 +305,9 @@
     if (hasTimeText(el)) evaluateCandidate(el);
   }
 
-  // Kept for direct/console use and for anything that still calls scan(root)
-  // with a root of its own. The coordinator no longer uses it.
-  function scan(root) {
-    ctx = window.SieveDarkPatterns;
-    if (!ctx) return 0;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-    let node;
-    while ((node = walker.nextNode())) {
-      const value = node.nodeValue;
-      if (!value || !TIME_TEXT_RE.test(value)) continue;
-      const el = node.parentElement;
-      if (!el || ctx.isMarked(el)) continue;
-      if (hasTimeText(el)) evaluateCandidate(el);
-    }
-    return 0; // findings are reported asynchronously, through ctx.tell
-  }
-
   window.SieveDarkPatterns.registerText(TYPE, TIME_TEXT_RE, onTimeText);
   // Registered with no scan of its own: the coordinator drives this detector
   // entirely through the shared text pass.
   window.SieveDarkPatterns.register(TYPE, { scanText: true });
-  window.__sieveTimersScan = scan; // console / test hook
+
 })();

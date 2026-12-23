@@ -26,6 +26,8 @@
 // read (see list-store.js). Only the small count/timestamp/toggle keys stay in
 // chrome.storage.local, which is where the settings UI reads them.
 import { getBigList, setBigList, migrateBigLists } from "./list-store.js";
+import { applyBand } from "./dnr-bands.js";
+import { registerList } from "./list-refresh.js";
 
 // ===========================================================================
 // Scam tier — source + cap
@@ -168,17 +170,15 @@ export async function getStoredScamList() {
 }
 
 // ===========================================================================
-// Step 3 — Auto-update scheduler (chrome.alarms)
+// Step 3 — Auto-update
 //
-// Crypto-scam domains churn fast, so the scam list refreshes itself daily.
-// Mirrors the gambling blocker's alarm pattern (scheduleGamblingRefresh /
-// refreshGamblingList), with two differences:
+// Crypto-scam domains churn fast, so the scam list refreshes itself daily
+// (background/list-refresh.js does the asking). Note:
 //   • the trading tier is NEVER fetched/refreshed (it's a static bundled file);
 //   • the scam tier is opt-in, so a refresh is gated on its toggle being ON.
 // ===========================================================================
 
-const SCAM_REFRESH_ALARM = "fpScamListRefresh";
-const SCAM_REFRESH_PERIOD_MINUTES = 60 * 24; // every 24h
+const SCAM_REFRESH_PERIOD_MS = 24 * 60 * 60 * 1000;
 
 // Is the scam tier currently on? (defaults OFF — opt-in)
 export async function isScamEnabled() {
@@ -206,11 +206,8 @@ export async function isScamEnabled() {
 // ===========================================================================
 
 const SCAM_RULE_ID_START = 30000;
-const SCAM_RULE_ID_END = 40000; // exclusive
 const TRADING_RULE_ID_START = 40000;
-const TRADING_RULE_ID_END = 50000; // exclusive
 const MLM_RULE_ID_START = 50000;
-const MLM_RULE_ID_END = 60000; // exclusive
 
 // Same packing + resource types as the gambling blocker (kept local so this
 // module has no cross-dependency on service-worker.js internals).
@@ -254,42 +251,32 @@ function buildBlockRules(domains, idStart, category) {
   return rules;
 }
 
-// Remove every dynamic rule we own in [start, end) and (re)add the given rules.
-async function replaceDynamicRules(start, end, addRules) {
-  const existing = await chrome.declarativeNetRequest.getDynamicRules();
-  const removeRuleIds = existing
-    .filter((r) => r.id >= start && r.id < end)
-    .map((r) => r.id);
-  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
-}
-
-// Every FP rule write is a read-modify-write (getDynamicRules → updateDynamicRules).
-// If two run concurrently — which happens on install (reconcile + refresh) and
-// whenever toggles/alarms overlap — their snapshots race and clobber each other,
-// and Chrome rejects the colliding call (duplicate IDs), leaving a partial rule
-// set. This single serial queue guarantees one write fully completes before the
-// next one reads. Errors are caught so a failed write can't break the chain.
-let ruleWriteChain = Promise.resolve();
+// Every FP rule write reads its toggle and then writes. If two for the same tier
+// run concurrently — which happens on install (reconcile + refresh) and whenever
+// toggles/alarms overlap — the older answer could be written last. So each tier
+// has its own queue, as in safety-shield.js. Errors are caught so a failed write
+// can't break it.
+const ruleWrites = new Map(); // tier -> its latest write
 function enqueueRuleWrite(label, fn) {
-  ruleWriteChain = ruleWriteChain.then(fn).catch((err) => {
+  const run = (ruleWrites.get(label) || Promise.resolve()).then(fn).catch((err) => {
     console.error(`[Sieve] Financial Protection rule write (${label}) failed:`, err);
   });
-  return ruleWriteChain;
+  ruleWrites.set(label, run);
+  return run;
 }
 
 // scamRules — built from the stored (already capped) scam list. While the tier
 // is off we add nothing, which removes any existing scam rules. While on, we
 // apply whatever is stored (the last good list) so a failed fetch still leaves
-// protection in place.
-async function applyScamRules() {
-  return enqueueRuleWrite("scam", async () => {
-    let addRules = [];
-    if (await isScamEnabled()) {
-      const { domains } = await getStoredScamList();
-      addRules = buildBlockRules(domains, SCAM_RULE_ID_START, "scam");
-    }
-    await replaceDynamicRules(SCAM_RULE_ID_START, SCAM_RULE_ID_END, addRules);
-  });
+// protection in place. `keep` (here and below): see applyBand in dnr-bands.js.
+async function applyScamRules({ keep = false } = {}) {
+  return enqueueRuleWrite("scam", async () =>
+    applyBand(SCAM_RULE_ID_START, {
+      enabled: await isScamEnabled(),
+      keep,
+      build: async () => buildBlockRules((await getStoredScamList()).domains, SCAM_RULE_ID_START, "scam"),
+    })
+  );
 }
 
 // Is the trading tier currently on? (defaults OFF — opt-in)
@@ -315,15 +302,14 @@ async function loadTradingDomains() {
 }
 
 // tradingRules — built from the bundled JSON. Same on/off semantics as scam.
-async function applyTradingRules() {
-  return enqueueRuleWrite("trading", async () => {
-    let addRules = [];
-    if (await isTradingEnabled()) {
-      const domains = await loadTradingDomains();
-      addRules = buildBlockRules(domains, TRADING_RULE_ID_START, "trading");
-    }
-    await replaceDynamicRules(TRADING_RULE_ID_START, TRADING_RULE_ID_END, addRules);
-  });
+async function applyTradingRules({ keep = false } = {}) {
+  return enqueueRuleWrite("trading", async () =>
+    applyBand(TRADING_RULE_ID_START, {
+      enabled: await isTradingEnabled(),
+      keep,
+      build: async () => buildBlockRules(await loadTradingDomains(), TRADING_RULE_ID_START, "trading"),
+    })
+  );
 }
 
 // Is the MLM tier currently on? (defaults OFF — opt-in)
@@ -351,55 +337,49 @@ async function loadMlmDomains() {
 }
 
 // mlmRules — built from the bundled JSON. Same on/off semantics as trading.
-async function applyMlmRules() {
-  return enqueueRuleWrite("mlm", async () => {
-    let addRules = [];
-    if (await isMlmEnabled()) {
-      const domains = await loadMlmDomains();
-      addRules = buildBlockRules(domains, MLM_RULE_ID_START, "mlm");
-    }
-    await replaceDynamicRules(MLM_RULE_ID_START, MLM_RULE_ID_END, addRules);
-  });
+async function applyMlmRules({ keep = false } = {}) {
+  return enqueueRuleWrite("mlm", async () =>
+    applyBand(MLM_RULE_ID_START, {
+      enabled: await isMlmEnabled(),
+      keep,
+      build: async () => buildBlockRules(await loadMlmDomains(), MLM_RULE_ID_START, "mlm"),
+    })
+  );
 }
 
 // Reconcile ALL rule groups with the saved toggle state (used on install /
-// startup). Sequential so the updateDynamicRules calls don't race.
-async function reconcileFinancialRules() {
-  await applyScamRules();
-  await applyTradingRules();
-  await applyMlmRules();
+// startup).
+async function reconcileFinancialRules(options) {
+  await Promise.all([applyScamRules(options), applyTradingRules(options), applyMlmRules(options)]);
 }
 
 // One scheduled cycle: skip entirely if the tier is off; otherwise fetch +
-// parse + cap + store, then ALWAYS re-apply rules from the stored list. A
-// failed fetch keeps the last good list (updateScamList never overwrites on
-// failure) and we still apply it, so protection survives an offline cycle.
+// parse + cap + store, then apply the stored list. A failed fetch keeps the
+// last good list (updateScamList never overwrites on failure), and its rules are
+// installed if they are not already, so protection survives an offline cycle.
 export async function refreshScamList() {
   if (!(await isScamEnabled())) {
     console.log("[Sieve] Financial Protection: scam tier off — skipping refresh.");
     return { ok: false, skipped: true };
   }
   const res = await updateScamList(); // fetch + store; keeps last good on failure
-  await applyScamRules(); // apply current stored list (fresh or last good)
+  await applyScamRules({ keep: !res.ok }); // apply current stored list (fresh or last good)
   return res;
 }
 
-// Create (or reset) the recurring daily refresh alarm.
-function scheduleScamRefresh() {
-  chrome.alarms.create(SCAM_REFRESH_ALARM, { periodInMinutes: SCAM_REFRESH_PERIOD_MINUTES });
-}
-
-// When the alarm fires, run a refresh cycle.
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === SCAM_REFRESH_ALARM) refreshScamList();
+registerList({
+  name: "scam",
+  updatedAtKey: SCAM_UPDATED_AT_KEY,
+  periodMs: SCAM_REFRESH_PERIOD_MS,
+  isEnabled: isScamEnabled,
+  refresh: refreshScamList,
 });
 
-// On install/update: schedule the daily alarm, and if the scam tier is already
-// on (e.g. after an extension update), pull a fresh list right away. This is a
+// On install/update: if the scam tier is already on (e.g. after an extension
+// update), pull a fresh list right away. This is a
 // SEPARATE onInstalled listener — it does not touch the gambling/doomscroll
 // onInstalled handlers in service-worker.js (Chrome allows multiple).
 chrome.runtime.onInstalled.addListener(async () => {
-  scheduleScamRefresh();
   // Move any pre-existing scam list out of storage.local into IndexedDB before
   // reconciling, so this update cleans up the bloated area right away.
   await migrateBigLists([SCAM_DOMAINS_KEY]);
@@ -407,12 +387,11 @@ chrome.runtime.onInstalled.addListener(async () => {
   refreshScamList(); // if scam is on, also pull a fresh list now (no-op while off)
 });
 
-// On browser startup, re-apply both groups. Dynamic rules persist across
-// restarts, but this also picks up any hand edits to data/trading-sites.json
-// made before the reload.
+// On browser startup, put right a group whose rules do not match its toggle.
+// Dynamic rules persist across restarts, so this normally writes nothing.
 chrome.runtime.onStartup.addListener(async () => {
   await migrateBigLists([SCAM_DOMAINS_KEY]); // clean up any lingering legacy list
-  reconcileFinancialRules();
+  reconcileFinancialRules({ keep: true });
 });
 
 // React to the two toggles (the Step 6 settings UI writes these keys). Mirrors

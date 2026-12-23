@@ -33,6 +33,10 @@
 //
 // Note there is no allowlist exemption here, and none is wanted: this blocks a
 // request YouTube makes, on YouTube, because the user asked for it on YouTube.
+// Hence priority 3, above the shared allowlist's priority-2 allow rule (the same
+// reason as background/youtube-restrict.js). At priority 1, allowlisting
+// youtube.com — which means "don't block it" — left the dropdown hidden while
+// every keystroke still went out.
 
 const STORAGE_KEY = "siteCleanup";
 const SITE = "youtube";

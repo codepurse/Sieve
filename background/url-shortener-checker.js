@@ -25,6 +25,9 @@ import {
   isAiGroupEnabled,
 } from "./safety-shield.js";
 
+import { rulesInBand } from "./dnr-bands.js";
+
+const GAMBLING_BAND = 0; // see background/gambling-blocker.js
 const GAMBLING_ENABLED_KEY = "gamblingEnabled";
 const PREDICTION_MARKET_ENABLED_KEY = "predictionMarketEnabled";
 const ALLOWLIST_KEY = "allowlist";
@@ -71,8 +74,14 @@ export function invalidateShortenerCaches() {
 // Any of these changing means at least one set is now stale. Cheaper and far
 // less error-prone than mapping each key to the sets it feeds — rebuilding is
 // only paid on the next click, and list edits are rare.
-chrome.storage?.onChanged?.addListener((_changes, area) => {
-  if (area === "local" || area === "session") invalidateShortenerCaches();
+//
+// By name, because storage as a whole is NOT quiet: the block counter and the
+// screen-time clock write every few seconds while someone browses, and dropping
+// the sets for those left nothing to reuse. The prefixes are the blockers' own:
+// gambling*, predictionMarket*, fp* (Financial Protection), ss* (Safety Shield).
+const LIST_KEYS = /^(allowlist$|gambling|predictionMarket|fp[A-Z]|ss[A-Z])/;
+chrome.storage?.onChanged?.addListener((changes, area) => {
+  if (area === "local" && Object.keys(changes).some((key) => LIST_KEYS.test(key))) invalidateShortenerCaches();
 });
 
 // ---------------------------------------------------------------------------
@@ -144,12 +153,9 @@ function getGamblingDomains() {
     const domains = await ruleDomainsFrom("rules/gambling-rules.json");
     try {
       // The single most expensive call in this file: with the big list
-      // installed this hands back tens of rules carrying hundreds of thousands
-      // of domain strings. Worth doing once per worker wake; ruinous per click.
-      const rules = await chrome.declarativeNetRequest.getDynamicRules();
-      for (const rule of rules) {
-        // The gambling blocker owns dynamic-rule IDs below 10000.
-        if (rule.id >= 10000) continue;
+      // installed this hands back over a hundred rules carrying hundreds of
+      // thousands of domain strings. Worth doing once per worker wake; ruinous per click.
+      for (const rule of await rulesInBand(GAMBLING_BAND)) {
         const list = rule?.condition?.requestDomains;
         if (Array.isArray(list)) domains.push(...list);
       }

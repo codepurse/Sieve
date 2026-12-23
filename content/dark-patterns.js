@@ -49,15 +49,31 @@
   const STRICTNESS_KEY = "tellsStrictness";
   let strictness = "balanced";
 
+  // Everything read from storage, and so everything worth watching there.
+  const DEFAULTS = { [STRICTNESS_KEY]: "balanced", allowlist: [] };
+  for (const key of Object.values(STORAGE_KEYS)) DEFAULTS[key] = true;
+
+  // A site on the shared allowlist is left exactly as it is: for that page the
+  // blocker is off, whatever its switches say.
+  let allowed = false;
+
   async function loadSettings() {
-    const defaults = { [STORAGE_KEYS.master]: true, [STRICTNESS_KEY]: "balanced" };
-    for (const type of PATTERN_TYPES) defaults[STORAGE_KEYS[type]] = true;
-    settings = await chrome.storage.local.get(defaults);
+    settings = await chrome.storage.local.get(DEFAULTS);
     strictness = LADDER[settings[STRICTNESS_KEY]] ? settings[STRICTNESS_KEY] : "balanced";
+    const KP = window.KeywordPattern;
+    allowed = !!KP && KP.hostInList(location.hostname, settings.allowlist);
+    if (allowed) settings[STORAGE_KEYS.master] = false;
   }
 
   function isTypeEnabled(type) {
     return settings[STORAGE_KEYS.master] && settings[STORAGE_KEYS[type]];
+  }
+
+  // May this finding change the page? `always` is the cookie auto-reject's
+  // fallback, which levels a banner even with the switch for that off — but
+  // not on an allowlisted site.
+  function isActive(spec) {
+    return spec.always ? !allowed : isTypeEnabled(spec.type);
   }
 
   // ---------------------------------------------------------------------------
@@ -186,6 +202,9 @@
       if (!el || isMarked(el)) continue;
       for (const visitor of active) {
         if (!visitor.pattern.test(value)) continue;
+        // Not words on the page: a script's own source, or something the user
+        // is writing. Asked last, because isContentEditable can cost a restyle.
+        if (el.isContentEditable || /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA)$/.test(el.tagName)) break;
         try {
           visitor.onMatch(el, detectorCtx);
         } catch (err) {
@@ -201,8 +220,10 @@
 
   const DATA_ATTR = "data-sieve-dp";
 
+  // Never inside an editor: whatever is added there is saved, or sent, along
+  // with what the user wrote. tell() refuses for the same reason.
   function markElement(el, type) {
-    if (el && el.nodeType === Node.ELEMENT_NODE) {
+    if (el && el.nodeType === Node.ELEMENT_NODE && !el.isContentEditable) {
       el.setAttribute(DATA_ATTR, type);
     }
   }
@@ -308,6 +329,8 @@
   //               beside a free trial), so it needs content/tells-ui.js
   //   done        the word for what the fix did: "Hidden", "Dimmed"
   //   cover       true if the element may be covered at level 3
+  //   always      true for a fix asked for by another feature, which its own
+  //               switch here does not turn off
   //   actions     optional (finding) -> [{ id, label, disabled }], buttons the
   //               popup shows for this finding ("Remind me on Tue, Oct 13")
   //   onAction    optional (id, finding) -> promise, what a button does; the
@@ -321,7 +344,7 @@
   let nextTellId = 1;
 
   function tell(el, spec) {
-    if (!el || !spec || !PATTERN_TYPES.includes(spec.type)) return null;
+    if (!el || el.isContentEditable || !spec || !PATTERN_TYPES.includes(spec.type)) return null;
     const finding = { id: nextTellId++, el, spec, level: -1, undo: null, undone: false, counted: false, cover: null };
     tells.push(finding);
     applyLevel(finding);
@@ -342,7 +365,13 @@
   }
 
   function applyLevel(finding) {
-    let target = finding.undone ? -1 : chooseLevel(finding.spec.confidence, strictness, maxLevelOf(finding.spec));
+    // Below every level when it is not wanted: put back by the user, or the
+    // switch behind it is off. A finding is kept, so switching on again is all
+    // it takes to have it back.
+    let target =
+      finding.undone || !isActive(finding.spec)
+        ? -1
+        : chooseLevel(finding.spec.confidence, strictness, maxLevelOf(finding.spec));
 
     // A stamp or a cover needs content/tells-ui.js. Ask for it and come back
     // when it is here; if it cannot come, do what needs no drawing instead.
@@ -381,11 +410,11 @@
   }
 
   function isLive(finding) {
-    return finding.el.isConnected || !!(finding.cover && finding.cover.isConnected);
+    return isActive(finding.spec) && (finding.el.isConnected || !!(finding.cover && finding.cover.isConnected));
   }
 
   function relevelAll() {
-    for (const finding of tells) if (isLive(finding)) applyLevel(finding);
+    for (const finding of tells) if (isLive(finding) || !isActive(finding.spec)) applyLevel(finding);
     scheduleBadge(true);
   }
 
@@ -472,6 +501,7 @@
   function tellsReport() {
     return {
       enabled: !!settings[STORAGE_KEYS.master],
+      allowed,
       strictness,
       tells: tells.filter(isLive).map(describe),
     };
@@ -798,19 +828,17 @@
   // ---------------------------------------------------------------------------
 
   async function applySettings() {
-    const wasEnabled = settings[STORAGE_KEYS.master];
-    const wasStrictness = strictness;
     await loadSettings();
-    const isEnabled = settings[STORAGE_KEYS.master];
-
-    if (isEnabled) {
-      if (!wasEnabled) scanRoot(document.body);
+    if (settings[STORAGE_KEYS.master]) {
+      // The whole page again, for a type that was off until now. What the
+      // others found is marked, so they pass over it.
+      scanRoot(document.body);
       startObserver();
     } else {
       stopObserver();
     }
-    // A new setting moves every finding already on the page, up or down.
-    if (strictness !== wasStrictness) relevelAll();
+    // A new setting moves every finding already on the page: up, down, or off.
+    relevelAll();
   }
 
   // ---------------------------------------------------------------------------
@@ -820,11 +848,6 @@
   function setupMessaging() {
     chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (!message) return false;
-
-      if (message.type === "GET_DARK_PATTERN_COUNTS") {
-        sendResponse(getCounts());
-        return false;
-      }
 
       // The toolbar popup's "On this page".
       if (message.type === "sieve:tells-list") {
@@ -858,11 +881,6 @@
         return false;
       }
 
-      if (message.type === "SET_MODULE_STATE" && message.key === STORAGE_KEYS.master) {
-        applySettings().then(() => sendResponse({ ok: true }));
-        return true;
-      }
-
       return false;
     });
   }
@@ -892,9 +910,7 @@
     }
 
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area !== "local") return;
-      const relevant = STRICTNESS_KEY in changes || Object.values(STORAGE_KEYS).some((k) => k in changes);
-      if (relevant) applySettings();
+      if (area === "local" && Object.keys(DEFAULTS).some((k) => k in changes)) applySettings();
     });
 
     // Back/forward restores this page from memory without running it again,

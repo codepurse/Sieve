@@ -24,12 +24,17 @@
     "give up", "pass", "skip", "decline", "opt out",
   ];
 
+  // A guilt trip is you, refusing: it opens with "No," or "Not now" or "I". A
+  // "no" further along is the offer itself — "Start free, no credit card
+  // required", "Don't miss this deal" — and so is "No hidden fees". "I have a
+  // discount code" and "I'm not a member" are plain statements, not refusals.
+  // (An icon's own title, "Close", can come first.)
+  const REFUSAL_RE =
+    /^\W*(?:close|dismiss|x)?\W*(no\b(?=\s*[,.!;:—–]| [-–—]| (th|i\b|way))|nope|nah|not (now|today|interested|for me)|i\b(?!.*\b(have|a member)\b))/i;
+
   // Rewritten label depends on the original wording.
   function neutralLabel(text) {
-    const t = text.toLowerCase();
-    if (t.includes("no thanks") || t.includes("no, thanks")) return "No thanks";
-    if (t.includes("close") || t.includes("dismiss") || t.includes("×") || t.includes("x")) return "Close";
-    return "No thanks";
+    return /close|dismiss|×/i.test(text) && !/no,? thanks/i.test(text) ? "Close" : "No thanks";
   }
 
   function looksLikeButton(el) {
@@ -47,14 +52,13 @@
   // the password for member accounts" both came out as "No thanks". See the
   // note beside hasWord() in content/dark-patterns.js.
   function isGuiltTrip(text, ctx) {
-    const t = text.toLowerCase();
-    const matches = ctx && ctx.hasAnyWord ? ctx.hasAnyWord : (h, list) => list.some((w) => h.includes(w));
+    const t = text.toLowerCase().replace(/’/g, "'");
 
-    // Must contain negative framing.
-    if (!matches(t, NEGATIVE_WORDS)) return false;
+    // Must contain negative framing, said in the reader's own voice.
+    if (!REFUSAL_RE.test(text) || !ctx.hasAnyWord(t, NEGATIVE_WORDS)) return false;
 
     // Must mention something positive the user is supposedly rejecting.
-    if (!matches(t, POSITIVE_THINGS)) return false;
+    if (!ctx.hasAnyWord(t, POSITIVE_THINGS)) return false;
 
     // Guilt-trip copy is typically much longer than a normal dismiss button.
     if (text.length < 20) return false;
@@ -65,38 +69,26 @@
   // The fix at the ladder's "defuse" step. Returns its own undo, which puts
   // back the button's own words exactly.
   function rewrite(el) {
-    const label = neutralLabel((el.textContent || "").trim());
-    const restored = [];
+    const label = neutralLabel(el.textContent || "");
 
-    // Preserve any icons / child elements by replacing text nodes only.
-    for (const child of el.childNodes) {
-      if (child.nodeType === Node.TEXT_NODE && child.textContent.trim()) {
-        restored.push([child, child.textContent]);
-        child.textContent = " " + label + " ";
-      }
+    // Every piece of text, however deeply it is wrapped, and nothing else, so
+    // icons and layout stay. The longest piece takes the label, because that is
+    // the one holding the wording (the first can be an "×", or a word only a
+    // screen reader is given); the rest are emptied.
+    const pieces = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.nodeValue.trim() && !node.parentElement.closest("svg, style, script")) pieces.push([node, node.nodeValue]);
     }
-
-    // If the element has no direct text node (e.g. everything wrapped in spans),
-    // set aria-label and prepend the label text.
-    let labelSpan = null;
-    const ariaBefore = el.getAttribute("aria-label");
-    if (restored.length === 0) {
-      el.setAttribute("aria-label", label);
-      labelSpan = document.createElement("span");
-      labelSpan.textContent = label;
-      el.insertBefore(labelSpan, el.firstChild);
-    }
+    pieces.sort((a, b) => b[1].length - a[1].length);
+    pieces.forEach(([node], i) => (node.nodeValue = i ? "" : " " + label + " "));
 
     // Add a subtle attribute so the user (and tests) can see it was touched.
     el.setAttribute("data-sieve-guilt-copy", "neutralized");
 
     return () => {
-      for (const [node, text] of restored) node.textContent = text;
-      if (labelSpan) {
-        labelSpan.remove();
-        if (ariaBefore === null) el.removeAttribute("aria-label");
-        else el.setAttribute("aria-label", ariaBefore);
-      }
+      for (const [node, text] of pieces) node.nodeValue = text;
       el.removeAttribute("data-sieve-guilt-copy");
     };
   }
@@ -108,11 +100,6 @@
     if (!isGuiltTrip(text, ctx)) return;
     ctx.mark(el, TYPE);
 
-    if (typeof ctx.tell !== "function") {
-      rewrite(el);
-      ctx.report(TYPE, 1);
-      return;
-    }
     ctx.tell(el, {
       type: TYPE,
       confidence: "medium",

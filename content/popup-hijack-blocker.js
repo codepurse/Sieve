@@ -12,15 +12,17 @@
 // Runs in the page's MAIN world at document_start so it can replace the real
 // open paths before page scripts capture them. It uses NO chrome.* APIs; the
 // toggle, the per-site whitelist, the blocked-popup log and storage live in the
-// isolated companion (popup-hijack-bridge.js), reached over window.postMessage:
-//   bridge -> main : { dir:'to-main',   kind:'config', enabled, whitelisted }
-//   main   -> bridge: { dir:'to-bridge', kind:'hello' }            (request config)
-//   main   -> bridge: { dir:'to-bridge', kind:'blocked', entry }   (log a block)
+// isolated companion (popup-hijack-bridge.js):
+//   bridge -> main : on or off, as an event whose NAME only the two know
+//   main   -> bridge: postMessage { dir:'to-bridge', kind:'blocked', entry }
 //
-// THAT CHANNEL IS FORGEABLE. Both halves share a window, so the page can send
-// and read every message above. Nothing crossing it may change stored state --
-// there used to be a 'whitelist-add' here, and any site could post it to exempt
-// itself permanently. Allowing a site is now done from the toolbar popup.
+// "On or off" used to be a postMessage too, and any page could send { enabled:
+// false } and have its popups back. See "On and off" below for how that closed.
+//
+// THE OTHER DIRECTION IS STILL FORGEABLE. Both halves share a window, so the
+// page can send and read that message. Nothing crossing it may change stored
+// state -- there used to be a 'whitelist-add' here, and any site could post it
+// to exempt itself permanently. Allowing a site is done from the toolbar popup.
 //
 // The interceptors that hook page JS (window.open / .click / .submit /
 // dispatchEvent) MUST live here in the MAIN world. The DOM-cleanup pieces
@@ -36,9 +38,8 @@
   const TOP_FRAME = window.top === window;
   const COVER_FRACTION = 0.7;
 
-  // Config pushed from the bridge.
-  let enabled = false;
-  let whitelisted = false;
+  // Blocking on this page? Said by the bridge; off for a whitelisted site.
+  let active = false;
 
   // Captured native implementations (grabbed before we replace anything).
   //
@@ -55,28 +56,29 @@
   const nativeFormSubmit = FProto && FProto.submit;
   const nativeDispatch = EventTarget.prototype.dispatchEvent;
 
-  function postToBridge(kind, extra) {
-    try {
-      window.postMessage({ [TAG]: true, dir: "to-bridge", kind, ...extra }, "*");
-    } catch {
-      /* ignore */
-    }
-  }
-
+  // ---------------------------------------------------------------------------
+  // On and off.
+  //
+  // Both halves run at document_start, before any script of the page's own, and
+  // events are delivered on the spot. So the bridge can hand over a random key
+  // while nobody else is there to hear it, and from then on "<key>1" means on
+  // and "<key>0" off. The page cannot listen for a name it does not know, or
+  // send one, and nothing is read off the event that a page could tamper with.
+  //
+  // Either half may come first. Each speaks as it loads, and the key is taken
+  // once, so a page that offers one of its own later is not heard. (If a
+  // browser ever let the page run first it could claim the key, and we would be
+  // back to a channel it can forge: no worse than before.)
+  // ---------------------------------------------------------------------------
+  const hello = () => window.dispatchEvent(new Event(TAG + "?"));
   window.addEventListener(
-    "message",
-    (event) => {
-      if (event.source !== window) return;
-      const d = event.data;
-      if (!d || d[TAG] !== true || d.dir !== "to-main") return;
-      if (d.kind === "config") {
-        enabled = !!d.enabled;
-        whitelisted = !!d.whitelisted;
-        // The patches go on here, not at load — see installPatches().
-        applyPatches();
-      }
+    TAG,
+    (e) => {
+      window.addEventListener(e.detail + "1", installPatches);
+      window.addEventListener(e.detail + "0", uninstallPatches);
+      hello(); // got it: the bridge stops answering
     },
-    false
+    { once: true }
   );
 
   // ---------------------------------------------------------------------------
@@ -139,9 +141,21 @@
   // Simulated window — a recursive no-op Proxy returned from a blocked
   // window.open, so page scripts that chain .focus()/.location=.../.document…
   // keep running instead of throwing on a null.
+  //
+  // One assignment is listened to. `w = window.open(); w.location = address` is
+  // how a sign-in or payment page often opens its tab, and "Allow" would give
+  // the user an empty one. So the address is kept, or, if they were quicker
+  // than the page, sent to the tab they already allowed.
   // ---------------------------------------------------------------------------
-  function makeFakeWindow() {
+  function makeFakeWindow(info) {
     const noop = function () {};
+    const go = (address) => {
+      const dest = resolveUrl(address);
+      if (!dest || !/^(https?|blob):$/.test(dest.protocol)) return;
+      info.dest = info.url = dest.href;
+      if (info.win) info.win.location = dest.href;
+      renderPrompt();
+    };
     const handler = {
       get(target, prop) {
         if (prop === "closed") return false;
@@ -150,15 +164,24 @@
         if (prop === Symbol.toPrimitive || prop === "toString" || prop === "valueOf") {
           return () => "";
         }
+        if (prop === "location") return place;
         return new Proxy(noop, handler);
       },
-      set() {
-        return true; // swallow assignments like w.location = '...'
+      set(target, prop, value) {
+        if (prop === "location") go(value);
+        return true; // swallow every other assignment
       },
       apply() {
         return new Proxy(noop, handler);
       },
     };
+    const place = new Proxy(noop, {
+      get: (target, prop) => (prop === "assign" || prop === "replace" ? go : handler.get(target, prop)),
+      set(target, prop, value) {
+        if (prop === "href") go(value);
+        return true;
+      },
+    });
     return new Proxy(noop, handler);
   }
 
@@ -172,19 +195,20 @@
     const id = ++seq;
     pending.set(id, info);
     // Log to the bridge so the popup's per-page list + count see it.
-    postToBridge("blocked", {
-      entry: {
-        url: info.url || "",
-        reason: info.kind,
-        target: info.label || "",
-        pageUrl: location.href,
-        time: Date.now(),
-      },
-    });
-    // Only the top frame shows UI (a prompt inside a hidden ad iframe is useless).
-    if (TOP_FRAME) showPrompt(id);
+    const entry = {
+      url: info.url || "",
+      reason: info.kind,
+      target: info.label || "",
+      pageUrl: location.href,
+      time: Date.now(),
+    };
+    // Whatever goes wrong here must not come out of the page's own call: it
+    // asked to open a window, and has no idea any of this is happening.
     try {
+      window.postMessage({ [TAG]: true, dir: "to-bridge", kind: "blocked", entry }, "*");
       console.warn("[Sieve] Blocked a popup (" + info.kind + "): " + (info.url || "(empty)"));
+      // Only the top frame shows UI (a prompt inside a hidden ad iframe is useless).
+      if (TOP_FRAME) showPrompt();
     } catch {
       /* ignore */
     }
@@ -195,7 +219,7 @@
     if (!info) return;
     pending.delete(id);
     try {
-      info.perform();
+      info.win = info.perform();
     } catch {
       /* ignore */
     }
@@ -211,8 +235,19 @@
     promptHost.id = "sieve-ph-prompt-host";
     promptHost.style.cssText = "all:initial;position:fixed;z-index:2147483647;bottom:16px;right:16px;";
     promptShadow = promptHost.attachShadow ? promptHost.attachShadow({ mode: "closed" }) : promptHost;
-    const style = document.createElement("style");
-    style.textContent =
+    // Built piece by piece. This is the page's own world, so its rules apply,
+    // and one that asks for Trusted Types makes innerHTML throw — which used to
+    // come out of the page's window.open() and leave no prompt behind it.
+    const add = (parent, tag, className, text) => {
+      const el = document.createElement(tag);
+      el.className = className;
+      el.textContent = text;
+      return parent.appendChild(el);
+    };
+    add(
+      promptShadow,
+      "style",
+      "",
       // Sieve's ink-and-paper notice, one variant for every host page.
       ".box{font:13px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;color:#f2efe7;background:#1a1916;" +
       "border-radius:6px;padding:12px 14px;width:300px;box-shadow:0 0 0 1px #3a3833,0 16px 36px -12px rgba(0,0,0,.5)}" +
@@ -220,9 +255,9 @@
       ".row{display:flex;gap:8px;flex-wrap:wrap}button{font:inherit;border-radius:3px;padding:5px 11px;cursor:pointer;border:1px solid #57544c;background:none;color:inherit}" +
       ".allow{background:#f2efe7;color:#1a1916;border-color:#f2efe7;font-weight:600}" +
       ".x{color:#a8a397;margin-left:auto}" +
-      ".hint{color:#a8a397;font-size:11px;margin-top:8px}";
-    const box = document.createElement("div");
-    box.className = "box";
+      ".hint{color:#a8a397;font-size:11px;margin-top:8px}"
+    );
+    const box = add(promptShadow, "div", "box", "");
     // No "Always allow this site" button here any more.
     //
     // It posted "whitelist-add" to the isolated half, which wrote the host into
@@ -235,21 +270,17 @@
     // already has the control ("Allow popups on <host>") and which a page cannot
     // reach. "Allow" below stays: it is a one-off, it performs an action the
     // user just asked for, and it changes nothing that outlives the page.
-    box.innerHTML =
-      '<div class="t"></div><div class="u"></div>' +
-      '<div class="row"><button class="allow"></button>' +
-      '<button class="x">✕</button></div>' +
-      '<div class="hint">To always allow this site, open Sieve from the toolbar.</div>';
-    promptShadow.appendChild(style);
-    promptShadow.appendChild(box);
-
-    box.querySelector(".allow").addEventListener("click", () => {
+    add(box, "div", "t", "");
+    add(box, "div", "u", "");
+    const row = add(box, "div", "row", "");
+    add(row, "button", "allow", "").addEventListener("click", () => {
       // Clicking is a real user gesture, so the native open succeeds here.
       const id = latestId();
       if (id != null) performPending(id);
       renderPrompt();
     });
-    box.querySelector(".x").addEventListener("click", hidePrompt);
+    add(row, "button", "x", "✕").addEventListener("click", hidePrompt);
+    add(box, "div", "hint", "To always allow this site, open Sieve from the toolbar.");
   }
 
   function latestId() {
@@ -258,7 +289,7 @@
     return max;
   }
 
-  function showPrompt(/* id */) {
+  function showPrompt() {
     ensurePrompt();
     if (!document.documentElement.contains(promptHost)) {
       document.documentElement.appendChild(promptHost);
@@ -293,17 +324,20 @@
   // 1) window.open
   // ---------------------------------------------------------------------------
   function sieveOpen(url, target, features) {
-    if (!enabled || whitelisted || !nativeOpen) {
+    // "_self" and its like open nothing: the page is navigating itself, or the
+    // frames around it, and blocking that breaks an ordinary link.
+    if (!active || !nativeOpen || (target && !opensNewWindow(String(target)))) {
       return nativeOpen ? nativeOpen(url, target, features) : null;
     }
     const dest = resolveUrl(url);
-    block({
+    const info = {
       url: dest ? dest.href : String(url || "(blank)"),
       kind: "window-open",
       label: "window.open",
-      perform: () => nativeOpen(url, target, features),
-    });
-    return makeFakeWindow();
+      perform: () => nativeOpen(info.dest || url, target, features),
+    };
+    block(info);
+    return makeFakeWindow(info);
   }
   try {
     Object.defineProperty(sieveOpen, "name", { value: "open" });
@@ -319,7 +353,7 @@
     AProto && nativeAnchorClick
       ? function () {
       try {
-        if (enabled && !whitelisted && this && opensNewWindow(this.getAttribute("target"))) {
+        if (active && this && opensNewWindow(this.getAttribute("target"))) {
           const dest = resolveUrl(this.getAttribute("href"));
           if (dest && !isDownloadOrSpecial(this, dest)) {
             const el = this;
@@ -353,7 +387,7 @@
     FProto && nativeFormSubmit
       ? function () {
       try {
-        if (enabled && !whitelisted && this && opensNewWindow(this.getAttribute("target"))) {
+        if (active && this && opensNewWindow(this.getAttribute("target"))) {
           const dest = resolveUrl(this.getAttribute("action") || location.href);
           const form = this;
           block({
@@ -377,8 +411,7 @@
   const sieveDispatch = function (evt) {
     try {
       if (
-        enabled &&
-        !whitelisted &&
+        active &&
         evt &&
         this &&
         this.nodeType === 1 &&
@@ -422,18 +455,16 @@
   // INSTALLING THE PATCHES — only while the module is actually on.
   //
   // All four used to be installed unconditionally at document_start, in the MAIN
-  // world, in every frame, with the `enabled` flag checked INSIDE each
+  // world, in every frame, with the `active` flag checked INSIDE each
   // replacement. Popup Hijack is off by default, so every user was paying for a
   // feature they had not turned on — and dispatchEvent in particular is on the
   // hot path of every React app and every custom event bus (+16% per call,
   // measured). Now nothing is touched until the bridge says the module is on
   // for this host, and turning it off puts the natives back.
   // ---------------------------------------------------------------------------
-  let patched = false;
-
   function installPatches() {
-    if (patched) return;
-    patched = true;
+    if (active) return;
+    active = true;
     try {
       window.open = sieveOpen;
     } catch {
@@ -445,8 +476,8 @@
   }
 
   function uninstallPatches() {
-    if (!patched) return;
-    patched = false;
+    if (!active) return;
+    active = false;
     try {
       if (nativeOpenRaw && window.open === sieveOpen) window.open = nativeOpenRaw;
     } catch {
@@ -461,18 +492,13 @@
     }
   }
 
-  function applyPatches() {
-    if (enabled && !whitelisted) installPatches();
-    else uninstallPatches();
-  }
-
   // ---------------------------------------------------------------------------
   // 5) Real user click on a big, see-through covering link (overlay-link the
   //    DOM cleanup didn't catch). Genuine clicks on normal visible links are
   //    left alone — we don't prompt on every "open in new tab".
   // ---------------------------------------------------------------------------
   function onClickCapture(e) {
-    if (!enabled || whitelisted) return;
+    if (!active) return;
     let a = null;
     try {
       const el = e.target && e.target.nodeType === 1 ? e.target : e.target && e.target.parentElement;
@@ -496,6 +522,5 @@
   window.addEventListener("click", onClickCapture, true);
   window.addEventListener("auxclick", onClickCapture, true);
 
-  // Ask the bridge for the current config (covers the load-order race).
-  postToBridge("hello", {});
+  hello(); // for a bridge that loaded first
 })();

@@ -74,8 +74,14 @@
   var ALLOWED_FLAGS = ['i', 'm', 's', 'u'];
 
   // Per-probe budget. A healthy pattern finishes the probes below in well under
-  // a millisecond; a catastrophic one takes tens of milliseconds on them.
-  var PROBE_BUDGET_MS = 10;
+  // a millisecond; a catastrophic one takes tens of milliseconds on them, every
+  // time. So a probe is slow only if it is slow three times running: this is a
+  // clock on the wall, and on a busy computer a perfectly good pattern can lose
+  // the processor half way through. It was refused for that, and since saved
+  // patterns are checked again on every page, it could stop blocking on one.
+  var PROBE_BUDGET_MS = 5;
+  var PROBE_TRIES = 3;
+  var PROBE_GIVE_UP_MS = 500; // no pause lasts this long; do not sit through it again
 
   // Deliberately SHORT. The measurement happens after `test()` returns, so the
   // probe input has to be small enough that even an exponential pattern comes
@@ -119,8 +125,9 @@
       if (chars.indexOf(ch) === -1) chars.push(ch);
       if (chars.length >= 3) break;       // keep the probe set small
     }
-    if (chars.indexOf('a') === -1) chars.push('a'); // always try the classic
-    return chars;
+    // Always try the classic, and one character of each class a pattern can
+    // name without writing it: /(\d+)+$/ mentions no digit, /(\s+)+$/ no space.
+    return chars.concat(['a', '1', ' ', '-']);
   }
 
   function probeStrings(body) {
@@ -134,6 +141,18 @@
     strings.push(new Array(Math.floor(PROBE_REPEAT / 2) + 1).join('a1') + ' ');
     strings.push('the quick brown fox jumps over the lazy dog');
     return strings;
+  }
+
+  function isSlowOn(regex, text) {
+    var clock = root.performance && root.performance.now ? root.performance : Date;
+    for (var i = 0; i < PROBE_TRIES; i++) {
+      var started = clock.now();
+      regex.test(text);
+      var elapsed = clock.now() - started;
+      if (elapsed <= PROBE_BUDGET_MS) return false;
+      if (elapsed > PROBE_GIVE_UP_MS) break;
+    }
+    return true;
   }
 
   /**
@@ -178,14 +197,13 @@
 
     var probes = probeStrings(parts.body);
     for (var p = 0; p < probes.length; p++) {
-      var started = (root.performance && root.performance.now) ? root.performance.now() : Date.now();
+      var slow;
       try {
-        compiled.test(probes[p]);
+        slow = isSlowOn(compiled, probes[p]);
       } catch (_) {
         return { ok: false, isRegex: true, error: 'Pattern failed while being tested' };
       }
-      var elapsed = ((root.performance && root.performance.now) ? root.performance.now() : Date.now()) - started;
-      if (elapsed > PROBE_BUDGET_MS) {
+      if (slow) {
         return {
           ok: false,
           isRegex: true,
@@ -254,7 +272,7 @@
 
   var REGEX_SPECIALS = /[.+?^${}()|[\]\\]/g;
   var COMMENT_RE = /^[#!]/;
-  var HOST_CHARS_RE = /^[a-z0-9.\-*]+$/;
+  var HOST_CHARS_RE = /^[a-z0-9.\-*]*[a-z0-9\-*]$/;
 
   function escapeRegex(text) {
     return String(text).replace(REGEX_SPECIALS, '\\$&');
@@ -268,13 +286,37 @@
   // Split "*://*.example.com/adult/*" into { host: "example.com", path: "/adult/*" }.
   // The scheme is dropped: there is no reason to block http and https differently,
   // and keeping it would only be a way for an entry to silently miss.
+  //
+  // Both parts come back in plain ASCII, spelled the way the browser spells an
+  // address: "münchen.de/café" is really "xn--mnchen-3ya.de/caf%C3%A9". Chrome
+  // refuses a network rule holding anything else, and it refuses the whole
+  // batch, so one such entry used to stop every later change to the list.
+  //
+  // One label at a time, so that a "*" in another one is never handed to URL.
+  function asciiLabel(label) {
+    if (!/[^\x00-\x7f]/.test(label)) return label;
+    try {
+      return new URL('http://' + label + '.a').hostname.slice(0, -2);
+    } catch (_) {
+      return label; // not a name at all; validateParsed() refuses it
+    }
+  }
+
   function splitWildcard(raw) {
-    var value = String(raw || '').trim().toLowerCase();
-    value = value.replace(/^(\*|https?|ftp):\/\//, '').replace(/^\/\//, '');
+    var value = String(raw || '').trim();
+    value = value.replace(/^(\*|https?|ftp):\/\//i, '').replace(/^\/\//, '');
     var slash = value.indexOf('/');
-    var host = slash === -1 ? value : value.slice(0, slash);
-    var path = slash === -1 ? '' : value.slice(slash);
+    var host = (slash === -1 ? value : value.slice(0, slash)).toLowerCase();
+    // Encoded before it is lower-cased: É and é are two different addresses.
+    // URL rather than encodeURIComponent, which throws on half a character.
+    var path = (slash === -1 ? '' : value.slice(slash)).replace(/[^\x00-\x7f]+/g, function (run) {
+      return new URL('http://a/' + run).pathname.slice(1);
+    }).toLowerCase();
     host = host.split('?')[0].split('#')[0].replace(/:\d+$/, '').replace(/^www\./, '');
+    host = host.split('.').map(asciiLabel).join('.');
+    // "example.com." is the same site. Not "com.", though: without its dot that
+    // would be the whole of .com, which nobody means by it.
+    if (/\..*[^.]\.+$/.test(host)) host = host.replace(/\.+$/, '');
     // A bare trailing slash is not a path. "example.com/" is how a browser
     // writes the whole site, and reading it as the exact path "/" would turn
     // the commonest way of copying an address into an entry that blocks the
@@ -391,10 +433,11 @@
   }
 
   // No "*" in a path means an exact path; the usual form ends in "*", which
-  // makes it a prefix. An empty path matches the whole site.
+  // makes it a prefix. An empty path matches the whole site. Case does not
+  // count: entries are kept in lower case, and the network rule ignores it too.
   function pathRegExp(rulePath) {
     if (!rulePath) return null;
-    return new RegExp('^' + escapeRegex(rulePath).replace(/\*/g, '.*') + '$');
+    return new RegExp('^' + escapeRegex(rulePath).replace(/\*/g, '.*') + '$', 'i');
   }
 
   function urlPartsOf(url) {
@@ -479,6 +522,22 @@
     return null;
   }
 
+  /**
+   * Is this host on a list of plain sites, by name or as a subdomain of one?
+   * For the shared allowlist, which holds literal domains and nothing else.
+   *
+   * @param {string} host
+   * @param {string[]} list
+   */
+  function hostInList(host, list) {
+    var bare = function (value) { return String(value || '').trim().toLowerCase().replace(/^www\./, ''); };
+    var name = '.' + bare(host);
+    return (Array.isArray(list) ? list : []).some(function (entry) {
+      var site = bare(entry);
+      return !!site && name.slice(-site.length - 1) === '.' + site;
+    });
+  }
+
   // --- tidying a saved list -------------------------------------------------
 
   /**
@@ -544,6 +603,7 @@
     compileList: compileList,
     matchCompiledUrl: matchCompiledUrl,
     matchCompiledTitle: matchCompiledTitle,
+    hostInList: hostInList,
     tidyListEntries: tidyListEntries
   };
 

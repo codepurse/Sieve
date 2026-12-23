@@ -201,6 +201,12 @@ test("naming an ad blocker is not enough — the text has to ask for something",
   assert.equal(dom.looksLikeWallText("Sponsored by an adblocker company"), false);
 });
 
+test("\"ad block\" inside a longer word does not name an ad blocker", () => {
+  const { dom } = makeSandbox();
+  assert.equal(dom.looksLikeWallText("Upload blocked. Please disable your VPN and refresh."), false);
+  assert.equal(dom.looksLikeWallText("Roadblocks ahead. Please allow extra time and continue."), false);
+});
+
 test("asking for something is not enough either — it has to name an ad blocker", () => {
   // Otherwise every cookie banner and newsletter modal on the web qualifies.
   const { dom } = makeSandbox();

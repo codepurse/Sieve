@@ -1,12 +1,13 @@
 # Privacy Policy for Sieve
 
-**Last updated: November 8, 2026**
+**Last updated: December 22, 2026**
 
 ## The short version
 
 **Sieve does not collect, store, sell, or transmit any personal data.**
 Everything it does happens locally, on your own device. There is no account,
-no sign-up, no analytics, and nothing about you is ever sent anywhere.
+no sign-up, no analytics, and nothing about you is ever sent anywhere, with the
+two exceptions below.
 
 One feature deliberately keeps a record for you: **Usage Insights**, the
 screen-time report, which is off until you switch it on. What it stores, and how
@@ -21,8 +22,14 @@ today", so it can compare them on your next visit. It is described
 [below](#what-the-dark-pattern-blocker-remembers), stays on your device, and can
 be erased with one button.
 
-There is one exception to "nothing is sent": **Sieve Supporter**, the optional one-time
-purchase. If you buy it and type in your licence key, that key is sent to Polar,
+The first exception to "nothing is sent" is **short links**. When you click a link
+from a shortener such as bit.ly, Sieve asks that shortener where it leads, a
+moment before your browser would have, so the real address can be checked against
+your blockers on your device. It goes to the shortener you were about to visit
+and to nobody else but the sites it passes you on to. It is on by default and can
+be turned off, and is described [below](#short-links).
+
+The second is **Sieve Supporter**, the optional one-time purchase. If you buy it and type in your licence key, that key is sent to Polar,
 the company that sells Sieve Supporter for us, to check that it is valid, along with a
 plain name for the browser ("Sieve · Edge on Windows") so you can tell your
 browsers apart on your purchases page. That happens when you enter or remove the
@@ -49,8 +56,10 @@ third party.
 |------|---------|------------------|
 | Your settings and toggle states | Remember which filters you turned on | Yes |
 | Per-site time limits and daily counters | Enforce doomscroll limits and show stats | Yes |
+| Breaks from a daily limit, **only if you take one** | Which site you snoozed, or unlocked for 15 minutes with your PIN, and when that ends | Yes |
 | Custom blocked-sites and allowlist entries | Block/allow the sites you choose | Yes |
 | Guardian PIN | Lock your own settings; stored as a **hash**, never in plain text | Yes |
+| Wrong PINs, **only after one** | How many in a row, and when entry unlocks again, to slow guessing down; deleted by the right PIN | Yes |
 | Cool-off requests, **only if you set a cool-off** | The changes you have asked for and when each unlocks — the change's name, which includes the site when you asked to allow one; each is deleted once used, called off, or lapsed | Yes |
 | Cached blocklists | Match sites quickly and offline | Yes |
 | Screen-time tally, **only if you turn Usage Insights on** | Show you where your time goes | Yes |
@@ -86,9 +95,11 @@ time. So while the Dark Pattern Blocker is on, Sieve keeps, on your device only:
 - for a **"people are viewing this" count**: the number it gave, and when;
 - for an **"ends today" sale**: the days the shop said it.
 
-Each is filed under a **scrambled code** made from the site, the page's path and
-the claim's wording — never the page address, the page's title, or anything you
-did there. Entries are deleted after 30 days, the whole memory is capped at 800
+Each is filed under a **scrambled code** made from the page's address and the
+claim's wording. The address includes the part after the "?", because on many
+shops that is what tells one product from another; tracking tags such as
+`utm_source` are left out first. Only the code is kept, never the address
+itself, the page's title, or anything you did there. Entries are deleted after 30 days, the whole memory is capped at 800
 entries, and **nothing seen in a private window is kept**. Settings →
 Browsing → *What Sieve remembers* shows how much it holds, and *Forget it all*
 erases it. It is never transmitted anywhere.
@@ -121,8 +132,11 @@ stores, on your device only:
 - **how many milliseconds** you spent on it, and in which hour of which day.
 
 It counts only the tab you are actually looking at, in a focused window, while
-the screen is unlocked. Extension pages, the new-tab page, local files and
-private windows are never counted.
+the screen is unlocked. The clock stops after a few minutes with no keyboard or
+mouse, unless that tab is playing sound, so that a film still counts. Sieve looks
+only at whether there is sound, not at what it is, and does not store it.
+Extension pages, the new-tab page, local files and private windows are never
+counted.
 
 You are in control of the record: choose how long it is kept (7, 30 or 90 days
 — anything older is deleted automatically), clear it at any time with **Clear
@@ -131,6 +145,22 @@ what was already measured; **Clear history** is what erases it.
 
 This data is never transmitted anywhere, is not used for any purpose other than
 drawing your own report back to you, and is deleted with the extension.
+
+### Short links
+
+A short link (bit.ly, tinyurl and the like) hides where it goes. When you click
+one from a list of known shorteners, Sieve requests that link itself first,
+follows it to the page it ends on, and checks that address against the blockers
+you have on. The check happens on your device; the address is not sent to us,
+to a checking service or to anyone else, and it is not kept.
+
+The request carries the link and nothing about you: no cookies and no sign-in.
+The shortener, and any site it passes the request on to, see it the way they see
+any visit, your IP address included, even when Sieve then blocks the page. If the
+answer takes more than three seconds, Sieve gives up and lets the link open.
+
+It is on by default. Turn it off under Settings → Advanced → *Check links behind
+URL shorteners*, and no such request is made.
 
 ### Sieve Supporter licence check
 
@@ -175,7 +205,8 @@ entirely on your device, like the rest of Sieve.
 - It does **not** collect your name, email, location, or any identifier. (A Sieve
   Supporter licence key you type in is sent to Polar to check it, as described above.)
 - It does **not** upload your browsing history, the URLs you visit, page
-  content, keystrokes, or activity — to us or to anyone else. (If you switch on
+  content, keystrokes, or activity — to us or to anyone else. (A short link you
+  click is looked up with its own shortener, as described above. If you switch on
   Usage Insights, a site-name-and-duration tally is kept **on your device**, as
   described above; it is still never uploaded.)
 - It does **not** use analytics, telemetry, advertising, or fingerprinting.
@@ -187,11 +218,14 @@ entirely on your device, like the rest of Sieve.
 ## Network activity (full transparency)
 
 Sieve makes outbound network requests only to **download files to your device** —
-never to upload anything about you — with the one exception of the Sieve Supporter
-licence check. Specifically:
+never to upload anything about you — with two exceptions: looking up a short link
+you click, and the Sieve Supporter licence check. Specifically:
 
 - **Blocklists** — publicly available lists (for example, known gambling, scam,
-  malware, and phishing domains) are downloaded so protection stays current.
+  malware, and phishing domains) are downloaded so protection stays current. While
+  the browser is open, Sieve looks once an hour at how old its copies are, for the
+  blockers you have on, and downloads a scam, malware or phishing list that is a
+  day old, or a gambling list that is a week old.
 - **Optional toxicity model** — if you enable smart toxic-comment detection, that
   on-device model is **downloaded once and cached** for local use.
 - **Lists you subscribe to** — if you add a list to the Search Result Filter, it is
@@ -201,14 +235,16 @@ licence check. Specifically:
 - **Announcement check** — when you open Sieve's settings page, it fetches a small
   public JSON file from the project's GitHub repository to see whether there's an
   optional in-app notice to show (for example, a new feature). It sends no
-  information about you, and if the file is unreachable nothing is shown. You can
-  dismiss any notice permanently.
+  information about you, and if the file is unreachable nothing is shown. A notice
+  stays for as long as that file says it is current.
+- **Short links, on unless you turn it off** — when you click a link from a known
+  shortener, Sieve requests it to see where it leads. See [above](#short-links).
 - **Sieve Supporter licence check, only if you enter a licence key** — the key,
   Sieve's shop ID and a plain browser name are sent to Polar's licence service
-  (`api.polar.sh`) when you enter or remove it, then about once a week when you
-  open the settings page. See [above](#sieve-supporter-licence-check).
+  (`api.polar.sh`) when you enter or remove it, then about once a week, on a timer
+  in the background and when you open Sieve's settings. See [above](#sieve-supporter-licence-check).
 
-Apart from that licence check, these are all **downloads to your device**. They do not include your identity, your
+Apart from those last two, these are all **downloads to your device**. They do not include your identity, your
 browsing history, page content, or any personal information beyond the normal
 network request needed to fetch a file. As with any web request, the host serving
 a file (a blocklist provider, the model host, GitHub for the announcement, or the
@@ -223,10 +259,11 @@ Sieve requests only the permissions needed to filter content locally:
 
 - **storage / unlimitedStorage** — save your settings and cache large blocklists on your device.
 - **declarativeNetRequest** — block requests to harmful sites by URL (it does not read page content to do this).
-- **alarms** — refresh blocklists on a schedule and reset daily counters at midnight.
+- **declarativeNetRequestFeedback** (Chrome and Edge only) — count how many ad requests Sieve's own rules stopped, for the Protection Dashboard. It says which rule was used, when and in which tab, not which address.
+- **alarms** — look for blocklists old enough to download again, reset daily counters at midnight, add up what the ad rules stopped, and time the Supporter licence check and heads-up if you use them.
 - **webNavigation** — detect navigations so a harmful page can be blocked before it loads.
 - **tabs** — open the local "blocked"/settings pages and close popup/hijack tabs. It does not read your browser history. If you switch Usage Insights on, it also reads the site name of the tab you are looking at, in order to time it.
-- **idle** — used only by Usage Insights, to stop the clock when you step away or lock the screen. It reports how long it has been since you touched the keyboard or mouse; it cannot see what you typed.
+- **idle** — used only by Usage Insights, to stop the clock when you step away or lock the screen. It reports how long it has been since you touched the keyboard or mouse; it cannot see what you typed. When you have been still for a few minutes, Sieve also looks at whether the tab in front is playing sound, and keeps counting if it is; that is not stored.
 - **offscreen** — run the optional toxicity model locally, off the main page.
 - **notifications** (optional, never asked for at install) — asked for only if you turn on Sieve Supporter's heads-up before your hardest hours, and used only to show it. The notification's words are worked out on your device; nothing is sent.
 - **scripting** — run Sieve's own filters in pages. For example, the Dark Pattern Blocker's on-page notes are added only to a page where it has found something to show, rather than to every page.
@@ -237,8 +274,9 @@ Sieve requests only the permissions needed to filter content locally:
 ## Chrome Web Store data disclosure
 
 In the Chrome Web Store's terms, "collect" means transferring data off the
-user's device. The only thing Sieve transfers is a Sieve Supporter licence key, if you
-enter one, to Polar to check it. Sieve declares that as **authentication
+user's device. What Sieve transfers is a Sieve Supporter licence key, if you
+enter one, to Polar to check it. (A short link you click is also requested from
+its own shortener, where you were already going, and from nobody else.) Sieve declares that as **authentication
 information**, used only to check the licence, never sold, and never used for
 anything else. It declares that it does **not** collect any of the following:
 personally identifiable information, health information, financial and payment

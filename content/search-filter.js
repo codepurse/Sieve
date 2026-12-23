@@ -212,8 +212,10 @@
           return href;
         }
         if (/(^|\.)duckduckgo\.com$/.test(url.hostname) && url.pathname === "/l/") {
+          // Already decoded by get(). Decoding twice throws on some addresses
+          // ("caf%E9"), and that stopped the whole page being filtered.
           const target = url.searchParams.get("uddg");
-          if (target) return decodeURIComponent(target);
+          if (target) return target;
         }
         return href;
       },
@@ -306,6 +308,7 @@
   let enabled = false;
   let hideCount = false; // the user chose no count, and so no way back to what is hidden
   let compiled = [];
+  let allowlist = [];
   let palette = [];
   // Sieve's Appearance choice: "auto", "light" or "dark", and dark until one
   // is made, as in common/theme.js. Read here with the other settings rather
@@ -915,7 +918,12 @@
     if (!engine) return; // on an engine's site, but not on its results yet
     let changed = false;
     for (const { block, url, title } of collectBlocks()) {
-      const verdict = window.SieveSearchFilter.explain(compiled, url, title);
+      let verdict = window.SieveSearchFilter.explain(compiled, url, title);
+      // The allowlist beats the Blocked list everywhere else, so the site does
+      // open, and its result is not the dead link that rule is there to hide.
+      if (verdict.winner?.source === "blocked" && window.KeywordPattern?.hostInList(verdict.host, allowlist)) {
+        verdict = window.SieveSearchFilter.explain(compiled.filter((r) => r.source !== "blocked"), url, title);
+      }
       if (verdict.color === null) {
         block.setAttribute(MARK, "seen"); // remember, so we don't re-test it
         continue;
@@ -1125,8 +1133,10 @@
       searchFilterHideBlocked: true,
       searchFilterHideCount: false,
       customBlocks: [],
+      allowlist: [],
       uiTheme: "dark",
     });
+    allowlist = stored.allowlist;
     enabled = stored.searchFilterEnabled;
     hideCount = stored.searchFilterHideCount;
     uiTheme = stored.uiTheme;
@@ -1192,6 +1202,7 @@
       changes.searchFilterHideBlocked ||
       changes.searchFilterHideCount ||
       changes.customBlocks ||
+      changes.allowlist ||
       changes[SUBS_KEY] ||
       Object.keys(changes).some((key) => key.startsWith(SUBS_DATA_PREFIX))
     ) {

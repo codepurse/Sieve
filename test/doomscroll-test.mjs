@@ -26,6 +26,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -61,6 +62,11 @@ const SITE_ID = "custom:127.0.0.1";
 //   wait    how long the page lives, in virtual milliseconds
 //   snaps   moments (virtual ms) to read the countdown bubble at
 //   store   extra settings, for the bubble's own switch, corner and size
+//   setup   code run before the tracker loads, for settings that need the time
+//   then    code run after it, alongside the clock
+const OVER = `store.doomscrollStats = { [SITE]: { [today()]: { minutes: 30 } } };`; // well past the limit
+const BREAK = (kind, ms) => `store.doomscrollBreaks = { [SITE]: { kind: "${kind}", until: Date.now() + ${ms} } };`;
+const PIN = { guardianSalt: "s", guardianPinHash: createHash("sha256").update("s:4821").digest("hex") };
 const CASES = {
   watching: { limit: 2, video: true, wait: 150000, snaps: [30000] },
   idle: { limit: 10, wait: 150000, snaps: [30000, 100000] },
@@ -71,6 +77,32 @@ const CASES = {
     store: { doomscrollCountdownCorner: "top-right", doomscrollCountdownSize: "large" },
   },
   countdownOff: { limit: 10, wait: 5000, snaps: [3000], store: { doomscrollCountdown: false } },
+  // The page is opened while a break has a minute left to run.
+  unlockLeft: { limit: 2, wait: 90000, snaps: [30000, 80000], store: PIN, setup: OVER + BREAK("unlock", 60000) },
+  snoozeLeft: { limit: 2, wait: 90000, snaps: [30000, 80000], setup: OVER + BREAK("snooze", 60000) },
+  // It is over, or ends later than any break does: the clock was moved back.
+  breakOver: { limit: 2, wait: 5000, snaps: [3000], setup: OVER + BREAK("unlock", -1000) },
+  breakTooLong: { limit: 2, wait: 5000, snaps: [3000], setup: OVER + BREAK("snooze", 6 * 60000) },
+  // What the pause screen's own buttons leave in storage.
+  snoozed: {
+    limit: 2, wait: 5000, snaps: [1000, 4000],
+    setup: OVER + `store.doomscrollBreaks = { old: { kind: "snooze", until: 5 }, other: { kind: "snooze", until: Date.now() + 60000 } };`,
+    then: `await sleep(2000); part('[data-act="snooze"]').click();`,
+  },
+  unlocked: {
+    limit: 2, wait: 5000, snaps: [1000, 4000], store: PIN, setup: OVER,
+    then: `await sleep(2000); part("#pin-reveal").click(); part("#pin-input").value = "4821"; part("#pin-submit").click();`,
+  },
+  // A break starts in another tab while this one shows the pause screen.
+  otherTab: {
+    limit: 2, video: true, wait: 9000, snaps: [2000, 5000], setup: OVER,
+    then: `await sleep(3000); ${BREAK("unlock", 900000)} tell("doomscrollBreaks");`,
+  },
+  otherTabHidden: {
+    limit: 2, video: true, wait: 9000, snaps: [2000, 5000, 8000], setup: OVER,
+    then: `await sleep(3000); setHidden(true); ${BREAK("unlock", 900000)} tell("doomscrollBreaks");
+      await sleep(3000); setHidden(false);`,
+  },
 };
 
 // --- the page under test ----------------------------------------------------
@@ -84,6 +116,18 @@ function page(c) {
     doomscrollSites: { ${JSON.stringify(SITE_ID)}: { enabled: true, timeLimitMinutes: ${c.limit} } },
     ...${JSON.stringify(c.store || {})},
   };
+  const SITE = ${JSON.stringify(SITE_ID)};
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const today = () => {
+    const d = new Date();
+    return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  };
+  const listeners = [];
+  const tell = (...keys) => {
+    const changes = Object.fromEntries(keys.map((k) => [k, { newValue: JSON.parse(JSON.stringify(store[k])) }]));
+    for (const fn of listeners) fn(changes, "local");
+  };
+  ${c.setup || ""}
   const pick = (keys) => {
     const o = {};
     if (typeof keys === "string") keys = [keys];
@@ -95,10 +139,10 @@ function page(c) {
     storage: {
       local: {
         get: (keys) => Promise.resolve(JSON.parse(JSON.stringify(pick(keys)))),
-        set: (o) => { Object.assign(store, JSON.parse(JSON.stringify(o))); return Promise.resolve(); },
+        set: (o) => { Object.assign(store, JSON.parse(JSON.stringify(o))); tell(...Object.keys(o)); return Promise.resolve(); },
         remove: (keys) => { for (const k of [].concat(keys)) delete store[k]; return Promise.resolve(); },
       },
-      onChanged: { addListener() {} },
+      onChanged: { addListener: (fn) => listeners.push(fn) },
     },
     runtime: { getURL: (p) => "/" + p },
   };
@@ -138,10 +182,25 @@ function bubble() {
   };
 }
 
+// An element of the pause screen, and the tab going out of sight and back.
+const part = (selector) => document.getElementById("sieve-pause-overlay").shadowRoot.querySelector(selector);
+function setHidden(on) {
+  Object.defineProperty(Document.prototype, "hidden", { configurable: true, get: () => on });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
 (async () => {
   const startedPlaying = ${c.video ? `!document.getElementById("v").paused` : "null"};
   const snaps = [];
-  for (const at of ${JSON.stringify(c.snaps || [])}) setTimeout(() => snaps.push(bubble()), at);
+  const pauses = []; // at the same moments: is the pause screen up, and the video stopped
+  for (const at of ${JSON.stringify(c.snaps || [])}) {
+    setTimeout(() => {
+      snaps.push(bubble());
+      const v = document.getElementById("v");
+      pauses.push({ up: !!document.getElementById("sieve-pause-overlay"), stopped: v && v.paused });
+    }, at);
+  }
+  (async () => { ${c.then || ""} })().catch((e) => { window.__thenError = String(e); });
   ${c.scroll ? `const scroller = setInterval(() => window.dispatchEvent(new WheelEvent("wheel", { deltaY: 120 })), 1000);` : ""}
   await new Promise((r) => setTimeout(r, ${c.wait}));
   ${c.scroll ? "clearInterval(scroller);" : ""}
@@ -157,6 +216,10 @@ function bubble() {
     endedPaused: ${c.video ? `document.getElementById("v").paused` : "null"},
     playError: window.__playError || null,
     snaps,
+    pauses,
+    thenError: window.__thenError || null,
+    breaks: store.doomscrollBreaks || null,
+    now: Date.now(),
     bubbleAtEnd: bubble(),
     formats: window.SieveCountdown
       ? [59000, 754000, 3912000, 400].map((ms) => window.SieveCountdown.format(ms))
@@ -240,7 +303,7 @@ function render(port, name) {
   });
 }
 
-// All four cases run side by side, once, and every test reads the same report.
+// The cases all run side by side, once, and every test reads the same report.
 let reports = null;
 async function results() {
   if (reports) return reports;
@@ -368,6 +431,53 @@ test("switching the countdown off removes it", { skip: !CHROME && "Chrome not fo
 test("times read as m:ss, and h:mm:ss past an hour", { skip: !CHROME && "Chrome not found" }, async () => {
   // A part of a second still counts as a second left, so 0:00 means done.
   assert.deepEqual((await results()).idle.formats, ["0:59", "12:34", "1:05:12", "0:01"]);
+});
+
+// --- breaks: a snooze, and the 15 minutes a PIN unlocks ----------------------
+
+const up = (r) => {
+  assert.equal(r.thenError, null);
+  return r.pauses.map((p) => p.up);
+};
+
+// The unlock used to be one page's: a link followed, or a second tab, asked
+// for the PIN again a minute after it was given.
+test("a page opened during a break has no pause screen until the break ends", { skip: !CHROME && "Chrome not found" }, async () => {
+  const r = await results();
+  assert.deepEqual(up(r.unlockLeft), [false, true], "an unlock with a minute left");
+  assert.deepEqual(up(r.snoozeLeft), [false, true], "a snooze with a minute left");
+});
+
+test("a break that is over, or ends later than a break can, is not honoured", { skip: !CHROME && "Chrome not found" }, async () => {
+  const r = await results();
+  assert.deepEqual(up(r.breakOver), [true]);
+  assert.deepEqual(up(r.breakTooLong), [true]);
+});
+
+test("Snooze and the PIN store the break with its end, and drop the ones that are over", { skip: !CHROME && "Chrome not found" }, async () => {
+  const { snoozed, unlocked } = await results();
+  assert.deepEqual(up(snoozed), [true, false]);
+  assert.deepEqual(Object.keys(snoozed.breaks).sort(), [SITE_ID, "other"]);
+  assert.equal(snoozed.breaks[SITE_ID].kind, "snooze");
+  const snoozeLeft = snoozed.breaks[SITE_ID].until - snoozed.now;
+  assert.ok(snoozeLeft > 4 * 60000 && snoozeLeft <= 5 * 60000, `${snoozeLeft} ms left`);
+
+  assert.deepEqual(up(unlocked), [true, false]);
+  assert.equal(unlocked.breaks[SITE_ID].kind, "unlock");
+  const unlockLeft = unlocked.breaks[SITE_ID].until - unlocked.now;
+  assert.ok(unlockLeft > 14 * 60000 && unlockLeft <= 15 * 60000, `${unlockLeft} ms left`);
+});
+
+test("a break started in another tab clears this one, once it can be seen", { skip: !CHROME && "Chrome not found" }, async () => {
+  const { otherTab, otherTabHidden } = await results();
+  assert.equal(otherTab.thenError, null);
+  assert.deepEqual(otherTab.pauses, [{ up: true, stopped: true }, { up: false, stopped: false }]);
+  assert.equal(otherTabHidden.thenError, null);
+  assert.deepEqual(
+    otherTabHidden.pauses,
+    [{ up: true, stopped: true }, { up: true, stopped: true }, { up: false, stopped: false }],
+    "a video must not start up in a tab nobody can see"
+  );
 });
 
 // --- the script list ---------------------------------------------------------

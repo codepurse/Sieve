@@ -181,7 +181,17 @@
       if (!guardianActive) runAction("dismiss"); // no free exit in Guardian mode
       return;
     }
-    if (KEYS_THAT_SCROLL.has(e.key)) e.preventDefault();
+    if (KEYS_THAT_SCROLL.has(e.key) && !isOwnKey(e)) e.preventDefault();
+  }
+  // Keys meant for our own controls: anything typed in a box (a PIN can hold a
+  // space, and the arrows, Home and End move inside it), and Space on a button,
+  // which presses it. The access code's dialog opens over this screen and counts
+  // as ours; the page's own controls do not.
+  function isOwnKey(e) {
+    const el = e.composedPath()[0];
+    if (!el || !el.closest) return false;
+    if (el.getRootNode() !== host.shadowRoot && !el.closest(".sg-backdrop")) return false;
+    return el.tagName === "INPUT" || (el.tagName === "BUTTON" && (e.key === " " || e.key === "Spacebar"));
   }
   function lockScroll() {
     prevHtmlOverflow = document.documentElement.style.overflow;
@@ -283,18 +293,29 @@
       pinInput.focus();
     });
 
+    // verifyPin answers true, or with the line to show instead ("" for none:
+    // the PIN was right and the access code was called off).
+    let checking = false;
     async function submit() {
+      if (checking) return; // a held Enter is one try, not several
+      checking = true;
       // A wrong attempt's message should not linger while the right one is
       // checked (and, with an access code, while the code is being typed).
       pinError.textContent = "";
-      const ok =
-        typeof handlers.verifyPin === "function" ? await handlers.verifyPin(pinInput.value) : false;
-      if (ok) {
+      let answer;
+      try {
+        answer = await handlers.verifyPin(pinInput.value);
+      } catch (err) {
+        console.warn("[Sieve] could not check the PIN:", err);
+        answer = "Couldn't check the PIN. Reload the page and try again.";
+      }
+      checking = false;
+      if (answer === true) {
         const grant = handlers.onGrantTime;
         hide();
         if (typeof grant === "function") grant();
       } else {
-        pinError.textContent = "Incorrect PIN.";
+        pinError.textContent = answer;
         pinInput.value = "";
         pinInput.focus();
       }
@@ -327,6 +348,13 @@
       root.querySelectorAll(".btn[data-act]").forEach((btn) => {
         btn.addEventListener("click", () => runAction(btn.dataset.act));
       });
+    }
+
+    // Keys typed here stay here. The page sees them as pressed on a plain
+    // element, not in a box, so a player that listens for Space or digits
+    // would take them, and cancel them, before they reach the PIN.
+    for (const type of ["keydown", "keypress", "keyup"]) {
+      host.addEventListener(type, (e) => e.stopPropagation());
     }
 
     // Attach to <html> so it survives sites that rebuild <body>.

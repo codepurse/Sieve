@@ -83,12 +83,14 @@ function normalizeDay(raw) {
 
 let usageWriteChain = Promise.resolve();
 
+// The caller hears about a failure; the chain does not (see enqueueStatsWrite in
+// common/stats.js): one failed write must not fail every write after it.
 function enqueueUsageWrite(fn) {
-  usageWriteChain = usageWriteChain.then(fn).catch((err) => {
+  const run = usageWriteChain.then(fn);
+  usageWriteChain = run.catch((err) => {
     console.error("[Sieve Usage] write failed:", err);
-    throw err;
   });
-  return usageWriteChain;
+  return run;
 }
 
 async function readAll() {

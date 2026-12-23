@@ -1816,9 +1816,17 @@
     // Which requests are the player's, by instance. A WeakMap rather than a
     // property on the request itself, which the page could see.
     const playerPaths = new WeakMap();
+    // And which carry a cleaned body in place of their own (see onReadyState).
+    const shadowed = new WeakSet();
 
     NativeXHR.prototype.open = cloak(open, (t, xhr, args) => {
       try {
+        // A request object can be opened again. Whatever it asks for next, the
+        // last answer must not be read as the new one.
+        if (shadowed.delete(xhr)) {
+          delete xhr.response;
+          delete xhr.responseText;
+        }
         const url = args[1];
         if (PLAYER_ENDPOINT.test(String(url || ""))) playerPaths.set(xhr, pathOf(url));
         else playerPaths.delete(xhr);
@@ -1828,34 +1836,39 @@
       return Reflect.apply(t, xhr, args);
     });
 
+    // One function for every request: adding it to the same one twice is a no-op,
+    // so a request that is sent again does not collect a listener each time.
+    function onReadyState() {
+      if (this.readyState !== 4 || !playerPaths.has(this)) return;
+      try {
+        if (this.responseType && this.responseType !== "text" && this.responseType !== "json") {
+          stats.xhrSkippedType++;
+          return;
+        }
+        const raw = this.responseType === "json" ? this.response : this.responseText;
+        const data = typeof raw === "string" ? nativeParse(raw) : raw;
+        route = "xhr " + playerPaths.get(this);
+        if (!clean(data)) return;
+        stats.xhrCleaned++;
+        const cleaned = this.responseType === "json" ? data : nativeStringify(data);
+        // responseText/response are read-only on the instance, so shadow them.
+        shadowed.add(this);
+        Object.defineProperty(this, "response", { configurable: true, get: () => cleaned });
+        if (this.responseType !== "json") {
+          Object.defineProperty(this, "responseText", {
+            configurable: true,
+            get: () => cleaned,
+          });
+        }
+      } catch {
+        /* leave the response exactly as it arrived */
+      }
+    }
+
     NativeXHR.prototype.send = cloak(send, (t, xhr, args) => {
       if (xhr && playerPaths.has(xhr)) {
         stats.xhrSeen++;
-        xhr.addEventListener("readystatechange", function () {
-          if (this.readyState !== 4) return;
-          try {
-            if (this.responseType && this.responseType !== "text" && this.responseType !== "json") {
-              stats.xhrSkippedType++;
-              return;
-            }
-            const raw = this.responseType === "json" ? this.response : this.responseText;
-            const data = typeof raw === "string" ? nativeParse(raw) : raw;
-            route = "xhr " + playerPaths.get(this);
-            if (!clean(data)) return;
-            stats.xhrCleaned++;
-            const cleaned = this.responseType === "json" ? data : nativeStringify(data);
-            // responseText/response are read-only on the instance, so shadow them.
-            Object.defineProperty(this, "response", { configurable: true, get: () => cleaned });
-            if (this.responseType !== "json") {
-              Object.defineProperty(this, "responseText", {
-                configurable: true,
-                get: () => cleaned,
-              });
-            }
-          } catch {
-            /* leave the response exactly as it arrived */
-          }
-        });
+        xhr.addEventListener("readystatechange", onReadyState);
       }
       return Reflect.apply(t, xhr, args);
     });

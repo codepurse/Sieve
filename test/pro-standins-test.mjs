@@ -127,7 +127,7 @@ test("the Seal is a free protection: open source, loaded from common/, never fro
   // Its settings live in the open-source page, in the Lock section, and never wait on Pro.
   const options = read("options", "options.js");
   assert.match(options, /^function setupSeal\(store\) \{/m);
-  assert.match(options, /setupSeal\(store\);/);
+  assert.match(options, /part\(setupSeal, store\);/);
   const html = read("options", "options.html");
   const lock = html.slice(html.indexOf('id="section-security"'), html.indexOf('id="section-advanced"'));
   assert.ok(lock.includes('id="seal-card"'), "the Seal is in Settings › Lock");

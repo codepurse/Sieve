@@ -296,6 +296,17 @@ test("fullscreen is left alone", () => {
   assert.equal(api.isUserRequested(video), true);
 });
 
+test("a player in a dialog was opened by a click, and is left alone", () => {
+  const { sandbox, api } = makeSandbox();
+  const { video, wrapper } = nestedPlayer();
+  let asked = "";
+  for (const n of [video, wrapper]) n.closest = (sel) => { asked = sel; return {}; };
+  sandbox._players = [video];
+  api.scan();
+  assert.equal(wrapper.hasAttribute("data-sieve-unfloated"), false);
+  assert.match(asked, /dialog.*role="dialog".*aria-modal="true"/);
+});
+
 // ===========================================================================
 // Un-floating
 // ===========================================================================

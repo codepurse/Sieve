@@ -67,7 +67,7 @@ test("the reader's own time is added only when it isn't Pacific, and never split
 test("the row is hidden in the markup, so it never shows unless the page decides it should", () => {
   assert.match(HTML, /<div class="warden-launch" id="warden-launch" hidden>/);
   assert.match(read("options/options.css"), /\.warden-launch\[hidden\] \{\s*display: none;/);
-  assert.match(JS, /setupWarden\(store\);\s*\n\s*setupWardenLaunch\(\);/, "called beside the band's own setup");
+  assert.match(JS, /part\(setupWarden, store\);\s*\n\s*part\(setupWardenLaunch\);/, "called beside the band's own setup");
 });
 
 test("it links to Warden's launch, in a new tab, and fetches nothing from Product Hunt", () => {

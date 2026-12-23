@@ -25,6 +25,19 @@
   let shortenerHostnames = new Set();
   let listReady = false;
 
+  // Read here and kept up to date, because the click handler cannot stop to
+  // ask: a click is only ours to prevent until the handler first waits for
+  // something. It used to read the setting then, and every link opened as if
+  // Sieve were not there.
+  let enabled = true;
+  chrome.storage.local.get({ [SETTING_KEY]: true }).then(
+    (stored) => (enabled = !!stored[SETTING_KEY]),
+    () => {}
+  );
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes[SETTING_KEY]) enabled = changes[SETTING_KEY].newValue !== false;
+  });
+
   // ---------------------------------------------------------------------------
   // Load the static shortener detection list.
   // ---------------------------------------------------------------------------
@@ -109,7 +122,8 @@
   // Click handler (capture phase, isolated world).
   // ---------------------------------------------------------------------------
   async function onClickCapture(e) {
-    if (!listReady || shortenerHostnames.size === 0) return;
+    // Nothing may be awaited before preventDefault() — see `enabled` above.
+    if (!enabled || !listReady || shortenerHostnames.size === 0) return;
 
     // Respect earlier handlers (e.g. the popup hijack blocker) that already
     // decided to act on this event.
@@ -124,16 +138,6 @@
     if (!url) return;
     if (isSpecialNavigation(a, url)) return;
     if (!isShortener(url.hostname)) return;
-
-    // Read the advanced setting. Default is ON.
-    let enabled = true;
-    try {
-      const stored = await chrome.storage.local.get({ [SETTING_KEY]: true });
-      enabled = !!stored[SETTING_KEY];
-    } catch {
-      enabled = true;
-    }
-    if (!enabled) return;
 
     // This is our intercept: stop the normal navigation and resolve it.
     try {

@@ -94,10 +94,11 @@
   // The thing being named. Both the spaced and the joined spelling of each,
   // because normalise() cannot join a word that was written with a space.
   //
-  // Every entry is matched as a SUBSTRING of the normalised text, which is why
-  // the multi-word ones are written in their shortest unambiguous form: the
-  // singular "bloqueador de anuncio" finds the plural too, and truncating
-  // "publicit" covers publicité, publicidad and publicidade at once.
+  // Every entry is matched from the START of a word and may end inside one,
+  // which is why the multi-word ones are written in their shortest unambiguous
+  // form: the singular "bloqueador de anuncio" finds the plural too, and
+  // truncating "publicit" covers publicité, publicidad and publicidade at once.
+  // Matched anywhere, "ad block" is in "upload blocked" and "roadblocks".
   const BLOCKER_NOUNS = [
     "ad blocker", "adblocker", "ad block", "adblock", "ads blocker", "ad blocking",
     "ublock",
@@ -149,7 +150,7 @@
   function mentionsWall(text, cap) {
     const t = normalise(text);
     if (!t || t.length > cap) return false;
-    if (!BLOCKER_NOUNS.some((n) => t.includes(n))) return false;
+    if (!BLOCKER_NOUNS.some((n) => ` ${t}`.includes(` ${n}`))) return false;
     return WALL_ACTIONS.some((a) => t.includes(a));
   }
 

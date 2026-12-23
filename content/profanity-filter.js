@@ -80,7 +80,18 @@
     "7": "t",
   };
   const LEET_RE = /[@48361!|0$57]/g;
-  const deLeet = (s) => s.replace(LEET_RE, (c) => LEET_MAP[c] || c);
+  const TOKEN_RE = /[a-z0-9@$|!]+/gi;
+  // Digits with no letter among them are a number, not a word in disguise, and
+  // so is a number with one letter after it ("717s", "53x"). Read as letters,
+  // 455 is "ass" and 717 is "tit": prices, scores and phone numbers were hidden.
+  // A word spelled only in signs, like "@$$", has no digit and is still read.
+  // Two plain tests rather than one pattern, which took a quarter of a second on
+  // a comment that was one long run of digits.
+  const isNumber = (t) => /\d/.test(t) && /^[^a-z]*[a-z]?$/i.test(t);
+  const deLeet = (s) =>
+    s.replace(TOKEN_RE, (t) =>
+      isNumber(t) ? t : t.replace(LEET_RE, (c) => LEET_MAP[c] || c)
+    );
 
   // Collapse 3+ identical chars to 1 ("fuuuuck" -> "fuck"). Used as an EXTRA
   // pass, never the only one, so legit doubles ("ass") are still caught.
@@ -360,7 +371,10 @@
   function processComment(el) {
     if (el.getAttribute("data-sieve-l1")) return; // already done
     const textEl = el.querySelector(site.text);
-    if (!textEl) return; // not rendered yet — MutationObserver will retry
+    if (!textEl) {
+      queued.delete(el); // not rendered yet — harvest() queues it again when it is
+      return;
+    }
 
     stats.scanned++;
     const info = evaluate(extractText(textEl));
@@ -379,7 +393,7 @@
   const ric =
     window.requestIdleCallback || ((cb) => setTimeout(() => cb({ timeRemaining: () => 16 }), 0));
   const queue = [];
-  const queued = new WeakSet();
+  let queued = new WeakSet(); // replaced by teardown(), so a rescan sees every comment
   let flushScheduled = false;
 
   // Drained with a CURSOR rather than shift(). On a mega-thread this queue holds
@@ -421,10 +435,12 @@
     });
   }
 
-  // Enqueue every comment under a root.
+  // Enqueue every comment under a root, and the one the root is part of: text
+  // that arrives after its comment did is added inside it.
   function harvest(root) {
     if (root.nodeType !== Node.ELEMENT_NODE) return;
-    if (root.matches && root.matches(site.unit)) enqueue(root);
+    const own = root.closest && root.closest(site.unit);
+    if (own) enqueue(own);
     if (root.querySelectorAll) {
       for (const el of root.querySelectorAll(site.unit)) enqueue(el);
     }
@@ -468,6 +484,7 @@
     for (const el of document.querySelectorAll("[data-sieve-l1]")) {
       el.removeAttribute("data-sieve-l1");
     }
+    queued = new WeakSet();
     stats.flagged = 0;
     stats.scanned = 0;
   }

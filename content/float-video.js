@@ -165,10 +165,13 @@
     return false;
   }
 
-  // Picture-in-picture and fullscreen are both the user having asked for this
-  // exact behaviour. Never argue with that.
+  // Picture-in-picture, fullscreen and a dialog the page opened (a trailer, a
+  // tutorial) are all the user having asked for this exact behaviour. Never
+  // argue with that. A dialog taken out of its place on the screen also lands
+  // wherever it sits in the page, which is usually the very bottom.
   function isUserRequested(el) {
     try {
+      if (el.closest?.('dialog, [role="dialog"], [aria-modal="true"]')) return true;
       const pip = document.pictureInPictureElement;
       if (pip && (pip === el || el.contains?.(pip))) return true;
       const full = document.fullscreenElement;

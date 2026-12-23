@@ -144,6 +144,31 @@ test("the same stock number on a second visit is unchanged", () => {
   assert.equal(v.since, T0);
 });
 
+// A reload, or the back button, says nothing about whether stock moves. It used
+// to say "the same number as last time" a few seconds after the first look.
+test("the same stock number a moment later is not a second visit", () => {
+  const ledger = {};
+  L.observe(ledger, stock(3), PAGE, T0);
+  assert.equal(L.observe(ledger, stock(3), PAGE, T0 + 9 * MIN).status, "new");
+  assert.equal(L.observe(ledger, stock(3), PAGE, T0 + 11 * MIN).status, "unchanged");
+});
+
+// Shops that keep the product in the query (/item?id=1) had every product
+// filed as one page, and two products' countdowns read as one restarting.
+test("pages that differ only in their query are separate, and products still count by path", () => {
+  const at = (query) => ({ host: PAGE.host, path: "/item", query });
+  const ledger = {};
+  L.observe(ledger, timer(T0 + 15 * MIN), at("?id=1"), T0);
+  assert.equal(L.observe(ledger, timer(T0 + 20 * MIN), at("?id=2"), T0 + 5 * MIN).status, "new");
+  assert.equal(L.observe(ledger, timer(T0 + 20 * MIN), at("?id=1"), T0 + 5 * MIN).status, "restarted");
+
+  // One product seen in six colours is not six products with the same number.
+  const shop = {};
+  let last;
+  for (let i = 0; i < 6; i++) last = L.observe(shop, stock(3), at(`?colour=${i}`), T0 + i * HOUR);
+  assert.notEqual(last.status, "uniform");
+});
+
 test("a stock number that goes down is what real stock does", () => {
   const ledger = {};
   L.observe(ledger, stock(5), PAGE, T0);
@@ -265,7 +290,7 @@ test("the ledger holds no readable address", () => {
 test("www. and letter case do not split one site into two", () => {
   const ledger = {};
   L.observe(ledger, stock(3), { host: "WWW.Shop.Example", path: "/products/kettle" }, T0);
-  assert.equal(L.observe(ledger, stock(3), PAGE, T0 + MIN).status, "unchanged");
+  assert.equal(L.observe(ledger, stock(3), PAGE, T0 + HOUR).status, "unchanged");
 });
 
 test("a malformed claim is refused, not recorded", () => {
@@ -337,12 +362,23 @@ test("subframes and non-web pages get no answer", async () => {
 test("nothing from a private window is written down", async () => {
   const before = JSON.stringify(local.sieveClaimLedger || {});
   const sender = topFrame("https://private.example/p", tab(9, { incognito: true }));
-  const claim = { kind: "stock", sig: "only # left", value: 3 };
-  assert.equal((await ask({ type: "sieve:claim-observe", claim }, sender)).status, "new");
+  const claim = (minutes) => ({ ...timer(Date.now() + minutes * MIN) });
+  assert.equal((await ask({ type: "sieve:claim-observe", claim: claim(15) }, sender)).status, "new");
   // ...but it still works for as long as the window is open.
-  assert.equal((await ask({ type: "sieve:claim-observe", claim }, sender)).status, "unchanged");
+  assert.equal((await ask({ type: "sieve:claim-observe", claim: claim(20) }, sender)).status, "restarted");
   await new Promise((r) => setTimeout(r, 700));
   assert.equal(JSON.stringify(local.sieveClaimLedger || {}), before);
+});
+
+// An advert's or a newsletter's link says how you got here, not which page it
+// is, and a countdown that restarts between two of those is the same countdown.
+test("tracking parameters and their order do not make a second page", async () => {
+  const see = async (query, minutes) =>
+    (await ask({ type: "sieve:claim-observe", claim: timer(Date.now() + minutes * MIN) },
+      topFrame(`https://tracked.example/item${query}`))).status;
+  assert.equal(await see("?id=1&size=m&utm_source=mail&gclid=abc", 15), "new");
+  assert.equal(await see("?size=m&fbclid=xyz&id=1", 20), "restarted");
+  assert.equal(await see("?id=2&size=m", 25), "new", "another product is another page");
 });
 
 test("only the settings page may read or empty the ledger", async () => {

@@ -145,6 +145,18 @@ check("no match means no winner", none.winner, null);
 check("no match means no colour", none.color, null);
 check("no match reports an empty rule list", none.matched.length, 0);
 
+// Addresses keep their capitals and spell other scripts in ASCII; rules do neither.
+const spelled = SF.compile([
+  { pattern: "example.com/Docs/*", color: 0 },
+  { pattern: "*://*.münchen.de/Café/*", color: 0 },
+  { pattern: ".рф", color: 1 },
+]);
+check("capitals in the address", SF.match(spelled, "https://example.com/DOCS/a"), 0);
+check("another path is left alone", SF.match(spelled, "https://example.com/blog"), null);
+check("a name and a path in another script", SF.match(spelled, "https://www.münchen.de/Café/menu"), 0);
+check("the same site, another path", SF.match(spelled, "https://www.münchen.de/menu"), null);
+check("a domain ending in another script", SF.match(spelled, "https://сайт.рф/"), 1);
+
 const broken = SF.explain(explained, "not a url");
 check("a bad url explains as nothing", broken.winner, null);
 

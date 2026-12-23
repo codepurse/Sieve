@@ -2,16 +2,18 @@
 // Sieve — Usage Insights tracker (screen time), opt-in and off by default.
 //
 // What counts as screen time here: the site in the active tab of the FOCUSED
-// browser window, while the machine is not idle or locked. One clock, never two
-// at once — so two tabs of the same site open side by side cannot double-count,
-// and a window left open behind another app counts nothing.
+// browser window, while the machine is not idle or locked — or is idle with that
+// tab playing something. Never a private window. One clock, never two at once —
+// so two tabs of the same site open side by side cannot double-count, and a
+// window left open behind another app counts nothing.
 //
 // How it survives MV3: the worker is killed a few seconds after it goes quiet,
 // so nothing is accumulated in a long-lived timer. Instead ONE open segment
-// ({ domain, startTs, seenTs }) lives in chrome.storage.session — which belongs
-// to the browser, not the worker, so it outlives every restart — and each event
-// that could change what the user is looking at closes that segment and opens
-// the next one.
+// ({ domain, startTs, seenTs, watchedTs }) lives in chrome.storage.session —
+// which belongs to the browser, not the worker, so it outlives every restart —
+// and each event that could change what the user is looking at closes that
+// segment and opens the next one. A restart itself must not close it: see
+// start().
 //
 // A one-minute heartbeat alarm keeps two things true:
 //
@@ -140,7 +142,8 @@ function domainOf(url) {
 }
 
 // The active tab of the focused window, or null when the browser does not have
-// the user's attention at all.
+// the user's attention at all. A private window is null too: the settings page
+// promises it is never counted, and every path that opens a segment asks here.
 async function focusedTab() {
   try {
     const win = await chrome.windows.getLastFocused();
@@ -148,17 +151,27 @@ async function focusedTab() {
     // flag is what separates "the user is here" from "the user is elsewhere".
     if (!win || !win.focused) return null;
     const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
-    return tab || null;
+    return tab && !tab.incognito ? tab : null;
   } catch {
     return null;
   }
+}
+
+// Watching rather than gone: no input, but the page in front is making sound.
+// chrome.idle only measures the keyboard and mouse, and a film needs neither.
+// Only the focused tab is asked, so music playing in another one is not screen
+// time. (`audible` comes with every tab; it needs no permission.)
+async function isWatching() {
+  const tab = await focusedTab();
+  return !!(tab && tab.audible && domainOf(tab.url));
 }
 
 async function isUserPresent() {
   if (!chrome.idle?.queryState) return true; // no idle API — assume present
   try {
     const state = await chrome.idle.queryState(IDLE_SECONDS);
-    return state === "active";
+    // Never for "locked": sound behind a lock screen has no one in front of it.
+    return state === "active" || (state === "idle" && (await isWatching()));
   } catch {
     return true;
   }
@@ -195,6 +208,13 @@ async function closeSegment(endTs = Date.now()) {
 // rest, and never rewind past the start of the segment.
 function idleAdjustedEnd(now = Date.now()) {
   return now - IDLE_SECONDS * 1000 + IDLE_GRACE_MS;
+}
+
+// Close for idleness. A segment that was being watched is confirmed up to the
+// last heartbeat that heard it (watchedTs), however long ago the last input was.
+async function closeIdleSegment(endTs = idleAdjustedEnd()) {
+  const seg = await getOpenSegment();
+  if (seg) await closeSegment(Math.max(endTs, seg.watchedTs || 0));
 }
 
 /**
@@ -242,7 +262,7 @@ async function heartbeatNow() {
   // Away. Close with the same back-dating the idle event uses; this path is
   // only reached if that event never arrived.
   if (!(await isUserPresent())) {
-    if (seg) await closeSegment(idleAdjustedEnd());
+    await closeIdleSegment();
     return;
   }
 
@@ -255,17 +275,29 @@ async function heartbeatNow() {
     return;
   }
 
+  // Heartbeats went missing, so the machine was asleep. Stamping seenTs now
+  // would vouch for that gap; closing leaves it to the watchdog instead.
   const now = Date.now();
+  if (now - (seg.seenTs || seg.startTs) > LIVENESS_GRACE_MS) {
+    await resyncNow();
+    return;
+  }
+
+  // Sound from the page in front confirms the minute as well as input does.
+  const watchedTs = tab.audible ? now : seg.watchedTs;
   const age = now - seg.startTs;
-  if (age >= BANK_AFTER_MS && ((await hasRecentInput()) || age >= HARD_BANK_MS)) {
+  if (
+    age >= BANK_AFTER_MS &&
+    (tab.audible || (await hasRecentInput()) || age >= HARD_BANK_MS)
+  ) {
     await closeSegment(now);
-    await setOpenSegment({ domain, startTs: now, seenTs: now, tabId: tab.id });
+    await setOpenSegment({ domain, startTs: now, seenTs: now, watchedTs, tabId: tab.id });
     return;
   }
 
   // Same site, still here: record that this minute really happened, so the
   // watchdog in closeSegment() knows how far it may credit.
-  await setOpenSegment({ ...seg, seenTs: now });
+  await setOpenSegment({ ...seg, seenTs: now, watchedTs });
 }
 
 // Events can land together (a window focus change also changes the active tab),
@@ -277,6 +309,13 @@ function resync(endTs) {
   resyncChain = resyncChain
     .then(() => resyncNow(endTs))
     .catch((err) => console.error("[Sieve Usage] resync failed:", err));
+  return resyncChain;
+}
+
+function heartbeat() {
+  resyncChain = resyncChain
+    .then(() => heartbeatNow())
+    .catch((err) => console.error("[Sieve Usage] heartbeat failed:", err));
   return resyncChain;
 }
 
@@ -343,7 +382,12 @@ async function start() {
   applyIdleDetection(true);
   schedulePrune();
   startHeartbeat();
-  await resync();
+  // A heartbeat, not a resync. The worker is usually dead between two
+  // heartbeats, so this runs about once a minute, and a resync banks whatever
+  // is open: every absence was already recorded as attention by the time the
+  // browser reported it. A heartbeat keeps the segment open, and starts one if
+  // there is none.
+  await heartbeat();
 }
 
 chrome.runtime.onStartup.addListener(() => {
@@ -395,18 +439,20 @@ chrome.idle?.onStateChanged.addListener((state) => {
     return;
   }
   // Locked screens are unambiguous — stop at once. Input idleness happened
-  // some minutes ago, so back-date the end of the segment.
-  const endTs = state === "locked" ? Date.now() : idleAdjustedEnd();
+  // some minutes ago, so back-date the end of the segment, unless a video is
+  // still playing in front of them.
+  const now = Date.now();
   resyncChain = resyncChain
-    .then(() => closeSegment(endTs))
+    .then(async () => {
+      if (state === "locked") await closeSegment(now);
+      else if (!(await isWatching())) await closeIdleSegment(idleAdjustedEnd(now));
+    })
     .catch((err) => console.error("[Sieve Usage] close on idle failed:", err));
 });
 
 chrome.alarms?.onAlarm.addListener((alarm) => {
   if (alarm.name === HEARTBEAT_ALARM) {
-    resyncChain = resyncChain
-      .then(() => heartbeatNow())
-      .catch((err) => console.error("[Sieve Usage] heartbeat failed:", err));
+    heartbeat();
     return;
   }
   if (alarm.name === PRUNE_ALARM) {

@@ -1,13 +1,16 @@
 // background/service-worker.js
 // Sieve background service worker.
 //  - Stores module on/off state; applies it to the gambling blocker's rules.
-//  - Fetches & installs the full gambling domain list as dynamic rules.
-//  - Refreshes that list weekly.
+//  - Keeps the user's blocked sites and allowlist installed as dynamic rules.
+//  - The gambling list itself is background/gambling-blocker.js.
 
 import "./financial-protection.js"; // Phase 5 — Financial Protection (scam + trading + mlm tiers)
 import "./safety-shield.js"; // Safety Shield — piracy + safety/malware blockers
 import "./ad-tracker-blocker.js"; // Ad Blocker (BETA) — bundled ad-network domain tier
 import "./ad-tracker-stats.js"; // Counts what that tier blocks (DNR blocks leave no other trace)
+import "./list-refresh.js"; // Hourly look at the downloaded lists: refreshes the ones that are old
+import { applyGambling, GAMBLING_ENABLED_KEY } from "./gambling-blocker.js"; // Gambling Blocker — the full list
+import { rulesById, rulesInBand, replaceBand } from "./dnr-bands.js"; // The one place that writes dynamic rules
 import "./retired-tracker-blocker.js"; // Removed in 1.5.1 — clears the rules and setting tracker blocking left behind
 import "./youtube-ads.js"; // YouTube video-ad filter (BETA) — registers the MAIN-world scriptlet
 import "./facebook-ads.js"; // Facebook feed-ad filter (BETA) — registers the MAIN-world scriptlet
@@ -34,6 +37,9 @@ import "../common/keyword-pattern.js";
 // Also a plain script: the attempt record (when the block page stopped a habit),
 // which this worker alone writes so two block pages cannot lose an entry.
 import "../common/attempts.js";
+// And the PIN, to check one for a page on plain http, where a content script
+// has no crypto of its own to do it with.
+import "../common/guardian.js";
 import { buildCustomBlockRules } from "./custom-block-rules.js"; // blocked-sites list -> dynamic rules
 import { installStatsListener, installStatsAlarmHandler, scheduleStatsMidnightAlarm } from "../common/stats.js"; // Shared Protection Dashboard stats store
 
@@ -47,7 +53,6 @@ scheduleStatsMidnightAlarm();
 // ===========================================================================
 
 const SET_MODULE_STATE = "SET_MODULE_STATE";
-const GAMBLING_ENABLED_KEY = "gamblingEnabled";
 
 // Persist a single module's enabled state.
 async function setModuleState(key, enabled) {
@@ -57,173 +62,55 @@ async function setModuleState(key, enabled) {
 // Store the state; for the gambling blocker, also apply it to the live rules.
 async function handleModuleState(key, enabled) {
   await setModuleState(key, enabled);
-  if (key === GAMBLING_ENABLED_KEY) {
-    if (enabled) await enableGambling();
-    else await disableGambling();
-  }
+  if (key === GAMBLING_ENABLED_KEY) await applyGambling();
+}
+
+// The messages that can weaken protection are only ever sent by Sieve's own
+// pages, which ask for the PIN first. A content script shares its process with
+// the website it runs in, so it does not get to send them.
+function fromOwnPage(sender) {
+  return !!sender && typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL(""));
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message && message.type === SET_MODULE_STATE) {
-    handleModuleState(message.key, message.enabled).then(() => sendResponse({ ok: true }));
+    if (!fromOwnPage(sender)) {
+      sendResponse({ ok: false, error: "not allowed" });
+      return false;
+    }
+    handleModuleState(message.key, message.enabled).then(
+      () => sendResponse({ ok: true }),
+      (err) => {
+        console.error("[Sieve] could not apply", message.key, err);
+        sendResponse({ ok: false, error: String((err && err.message) || err) });
+      }
+    );
     return true; // keep the channel open until the async work finishes
   }
   return false;
 });
 
 // ===========================================================================
-// Gambling Blocker — full domain list (fetched at runtime, not bundled).
-// The bundled static ruleset covers ~40 seed brands; this adds the rest as
-// dynamic rules so the extension package stays tiny.
+// Dynamic-rule ids. Every blocker owns a band of 10,000 and never touches
+// another's; background/dnr-bands.js is what writes them.
+//
+//        1 -   9999  Gambling big list        gambling-blocker.js
+//    10000 -  19999  Blocked sites (the user's)  here
+//    20000 -  29999  Allowlist (one rule)        here
+//    30000 -  59999  Scam, trading, MLM       financial-protection.js
+//    60000 - 179999  Safety Shield, games     safety-shield.js
+//   190000 - 199999  Ad networks              ad-tracker-blocker.js
+//   200000 - 229999  AI Blocker               safety-shield.js
 // ===========================================================================
 
-const GAMBLING_LIST_URL =
-  "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling-onlydomains.txt";
-const GAMBLING_RULESET_ID = "gambling_ruleset"; // matches manifest rule_resources id
-
-const DOMAINS_PER_RULE = 10000; // many domains packed per rule via requestDomains
 const SUBRESOURCE_TYPES = [
   "sub_frame", "script", "image", "stylesheet", "font",
   "object", "xmlhttprequest", "ping", "media", "websocket", "other",
 ];
 const ALL_RESOURCE_TYPES = ["main_frame", ...SUBRESOURCE_TYPES];
 
-// Dynamic-rule ID ranges keep the three sources from clobbering each other.
-// Big list: below 10000 · Custom blocks: 10000-19999 · Allowlist: 20000-29999
 const CUSTOM_BLOCK_ID_START = 10000;
 const ALLOW_ID_START = 20000;
-
-// Phase 5 (Financial Protection) owns all dynamic-rule IDs >= 30000. The
-// gambling blocker must never remove rules at or above this boundary, or
-// toggling gambling would wipe the scam/trading rules. See
-// background/financial-protection.js.
-const FP_DYNAMIC_ID_START = 30000;
-
-// Is the gambling blocker currently on? (defaults to on)
-async function isGamblingEnabled() {
-  const stored = await chrome.storage.local.get({ [GAMBLING_ENABLED_KEY]: true });
-  return stored[GAMBLING_ENABLED_KEY];
-}
-
-// 5a.1 Download the blocklist and return an array of clean domains.
-async function fetchGamblingDomains() {
-  const response = await fetch(GAMBLING_LIST_URL);
-  if (!response.ok) throw new Error("Fetch failed: HTTP " + response.status);
-  const text = await response.text();
-  return text
-    .split(/\r?\n/)
-    .map((line) => line.trim().toLowerCase())
-    .filter((line) => line.length > 0 && !line.startsWith("#"));
-}
-
-// 5a.2 Split an array into fixed-size chunks.
-function chunk(arr, size) {
-  const out = [];
-  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
-  return out;
-}
-
-// 5a.3 Turn domains into DNR rules: redirect full pages, block embeds.
-function buildGamblingRules(domains) {
-  const groups = chunk(domains, DOMAINS_PER_RULE);
-  const rules = [];
-  let id = 1;
-  for (const g of groups) {
-    rules.push({
-      id: id++,
-      priority: 1,
-      action: { type: "redirect", redirect: { extensionPath: "/pages/blocked.html?category=gambling" } },
-      condition: { requestDomains: g, resourceTypes: ["main_frame"] },
-    });
-  }
-  for (const g of groups) {
-    rules.push({
-      id: id++,
-      priority: 1,
-      action: { type: "block" },
-      condition: { requestDomains: g, resourceTypes: SUBRESOURCE_TYPES },
-    });
-  }
-  return rules;
-}
-
-// 5a.4 Replace only the big-list dynamic rules (IDs below CUSTOM_BLOCK_ID_START),
-// leaving the user's custom-block and allowlist rules untouched.
-async function installGamblingRules(rules) {
-  const existing = await chrome.declarativeNetRequest.getDynamicRules();
-  const oldBigListIds = existing
-    .filter((r) => r.id < CUSTOM_BLOCK_ID_START)
-    .map((r) => r.id);
-  await chrome.declarativeNetRequest.updateDynamicRules({
-    removeRuleIds: oldBigListIds,
-    addRules: rules,
-  });
-}
-
-// 5a.5 Fetch the list and install it — but only while the blocker is on.
-async function refreshGamblingList() {
-  if (!(await isGamblingEnabled())) {
-    console.log("[Sieve] Gambling blocker is off — skipping list install.");
-    return;
-  }
-  try {
-    const domains = await fetchGamblingDomains();
-    const rules = buildGamblingRules(domains);
-    await installGamblingRules(rules);
-    await chrome.storage.local.set({ gamblingListCount: domains.length });
-    console.log("[Sieve] Installed", rules.length, "gambling rules covering", domains.length, "domains.");
-  } catch (err) {
-    console.error("[Sieve] Gambling list refresh failed (seed list still active):", err);
-  }
-}
-
-// ===========================================================================
-// 5b — Weekly auto-refresh so the blocklist stays current over time.
-// ===========================================================================
-
-const GAMBLING_REFRESH_ALARM = "gamblingListRefresh";
-const REFRESH_PERIOD_MINUTES = 60 * 24 * 7; // one week
-
-// Create (or reset) the recurring weekly refresh alarm.
-function scheduleGamblingRefresh() {
-  chrome.alarms.create(GAMBLING_REFRESH_ALARM, { periodInMinutes: REFRESH_PERIOD_MINUTES });
-}
-
-// When the alarm fires, re-fetch and re-install the list.
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === GAMBLING_REFRESH_ALARM) refreshGamblingList();
-});
-
-// ===========================================================================
-// 5c — On/off toggle. Dynamic rules can't be paused, only added/removed, so
-// OFF removes them and disables the seed ruleset; ON re-enables + reinstalls.
-// ===========================================================================
-
-// Turn the blocker ON: enable the seed ruleset and (re)install the big list.
-async function enableGambling() {
-  await chrome.declarativeNetRequest.updateEnabledRulesets({
-    enableRulesetIds: [GAMBLING_RULESET_ID],
-  });
-  await refreshGamblingList();
-  await applyCustomBlocks();
-  await applyAllowlist();
-}
-
-// Turn the blocker OFF: disable the seed ruleset and remove ONLY the gambling
-// big-list rules (IDs < 10000). Everything else is intentionally left intact,
-// because none of it is gambling-scoped anymore: the user's GLOBAL custom blocks
-// (10000-19999) and the shared allowlist (20000-29999) are always-on and
-// independent of this toggle, and the Financial Protection rules (>= 30000) are
-// separate. So turning gambling off must not wipe any of them.
-async function disableGambling() {
-  await chrome.declarativeNetRequest.updateEnabledRulesets({
-    disableRulesetIds: [GAMBLING_RULESET_ID],
-  });
-  const existing = await chrome.declarativeNetRequest.getDynamicRules();
-  await chrome.declarativeNetRequest.updateDynamicRules({
-    removeRuleIds: existing.filter((r) => r.id < CUSTOM_BLOCK_ID_START).map((r) => r.id),
-  });
-}
 
 // ===========================================================================
 // 5d — Custom blocks + allowlist (user-managed dynamic rules).
@@ -281,7 +168,11 @@ function customBlockRules(entries) {
 }
 
 // Build one high-priority allow rule so allowlisted domains beat any block.
-function buildAllowRules(domains) {
+//
+// Only plain ASCII hosts go in. One entry Chrome refuses fails the whole rule,
+// and with it every other site on the allowlist.
+function buildAllowRules(list) {
+  const domains = (Array.isArray(list) ? list : []).filter((d) => typeof d === "string" && isValidAllowDomain(d));
   if (domains.length === 0) return [];
   return [
     {
@@ -297,52 +188,39 @@ function buildAllowRules(domains) {
 // is always on and independent of every toggle (just like the shared allowlist
 // below), so this applies unconditionally — turning the Gambling Blocker (or any
 // other blocker) on/off never affects it. IDs stay in [10000, 20000).
-// Which ids this band currently holds, WITHOUT dragging every other band's
-// rules across the process boundary to find out.
 //
-// getDynamicRules() takes no id filter and returns everything — including the
-// gambling big list, packed ten thousand domains to a rule, which is megabytes
-// of strings. Both writers below called it purely to derive a handful of
-// integers from a band they already own, and they called it separately, so one
-// edit to the blocked-sites list marshalled the whole rule set twice.
-//
-// We know what we wrote, so we remember it. `null` means this worker has not
-// written yet — a cold wake — and only then is the real thing consulted.
-let installedCustomBlockIds = null;
-
-async function customBlockIdsToRemove() {
-  if (installedCustomBlockIds) return installedCustomBlockIds;
-  const existing = await chrome.declarativeNetRequest.getDynamicRules();
-  return existing
-    .filter((r) => r.id >= CUSTOM_BLOCK_ID_START && r.id < ALLOW_ID_START)
-    .map((r) => r.id);
-}
+// A write costs seconds once the gambling list is installed (dnr-bands.js has
+// the figures), so a list that is already in place is not written again. That
+// is not a corner case: one-click Allow on the blocked page writes storage,
+// whose listener applies the list, and then asks for it to be applied. The
+// JSON of what this worker last wrote is kept for that; null means a fresh
+// worker, which does not know and writes.
+let appliedCustomBlocks = null;
+let appliedAllowlist = null;
 
 async function applyCustomBlocks() {
   return enqueueAllowBlockWrite(async () => {
-    const removeRuleIds = await customBlockIdsToRemove();
     const { customBlocks } = await chrome.storage.local.get({ customBlocks: [] });
     const addRules = await customBlockRules(customBlocks);
+    const wanted = JSON.stringify(addRules);
+    if (wanted === appliedCustomBlocks) return;
     try {
-      await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
-      installedCustomBlockIds = addRules.map((r) => r.id);
+      await replaceBand(CUSTOM_BLOCK_ID_START, addRules);
+      appliedCustomBlocks = wanted;
     } catch (err) {
       // updateDynamicRules is all-or-nothing: one pattern the browser refuses
       // takes the whole list down with it, which would mean a single bad line
       // silently unblocking every site the user has ever added. So drop the
-      // patterns and install the rest — a partly-applied list is far better
-      // than none, and the console says which part went missing.
-      const withoutPatterns = addRules.filter((r) => !r.condition.regexFilter);
-      if (withoutPatterns.length === addRules.length) throw err;
+      // patterns and install the plain sites — a partly-applied list is far
+      // better than none, and the console says which part went missing.
+      const plainSites = addRules.filter((r) => r.condition.requestDomains);
+      if (plainSites.length === addRules.length) throw err;
       console.error(
         "[Sieve] blocked sites: the browser refused a pattern, so patterns were left out and the rest of the list applied.",
         err
       );
-      await chrome.declarativeNetRequest.updateDynamicRules({
-        removeRuleIds,
-        addRules: withoutPatterns,
-      });
-      installedCustomBlockIds = withoutPatterns.map((r) => r.id);
+      await replaceBand(CUSTOM_BLOCK_ID_START, plainSites);
+      appliedCustomBlocks = null; // not what was asked for: try again next time
     }
   });
 }
@@ -354,15 +232,35 @@ async function applyCustomBlocks() {
 // list removes the rule. This is the user's single escape hatch for all tiers.
 async function applyAllowlist() {
   return enqueueAllowBlockWrite(async () => {
-    // buildAllowRules() emits at most ONE rule, always at ALLOW_ID_START, so
-    // the id to clear is known without asking. updateDynamicRules ignores an id
-    // that is not present, which is exactly the empty-list case.
-    const removeRuleIds = [ALLOW_ID_START];
     const { allowlist } = await chrome.storage.local.get({ allowlist: [] });
     const addRules = buildAllowRules(allowlist);
-    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
+    const wanted = JSON.stringify(addRules);
+    if (wanted === appliedAllowlist) return;
+    await replaceBand(ALLOW_ID_START, addRules);
+    appliedAllowlist = wanted;
   });
 }
+
+// At browser startup: are the two lists the user keeps really installed? A list
+// edited seconds before the browser closed can miss its write, and nothing else
+// would notice until the next edit. Reading these two bands is cheap; they are
+// written only if they differ from what is saved.
+const ruleShape = (rules) =>
+  JSON.stringify(
+    rules
+      .map((r) => [r.id, r.condition.requestDomains || r.condition.urlFilter || r.condition.regexFilter])
+      .sort((a, b) => a[0] - b[0])
+  );
+
+async function checkUserLists() {
+  const { customBlocks, allowlist } = await chrome.storage.local.get({ customBlocks: [], allowlist: [] });
+  const [blocked, allowed] = await Promise.all([rulesInBand(CUSTOM_BLOCK_ID_START), rulesInBand(ALLOW_ID_START)]);
+  if (ruleShape(blocked) !== ruleShape(await customBlockRules(customBlocks))) await applyCustomBlocks();
+  if (ruleShape(allowed) !== ruleShape(buildAllowRules(allowlist))) await applyAllowlist();
+}
+chrome.runtime.onStartup.addListener(() => {
+  checkUserLists().catch((err) => console.error("[Sieve] checking the blocked sites and allowlist failed:", err));
+});
 
 // React when the popup edits the custom-block or allowlist arrays.
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -372,19 +270,15 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 // ===========================================================================
-// On install / update: schedule the weekly refresh and reconcile the rules
-// with the saved on/off state.
+// On install / update: reconcile the rules with the saved state.
 // ===========================================================================
 
-chrome.runtime.onInstalled.addListener(async () => {
-  scheduleGamblingRefresh();
-  if (await isGamblingEnabled()) {
-    await enableGambling(); // already reconciles the global custom blocks + shared allowlist
-  } else {
-    await disableGambling();
-    await applyCustomBlocks(); // global custom blocks apply even when gambling is off
-    await applyAllowlist(); // keep the shared allowlist live for every blocker
-  }
+chrome.runtime.onInstalled.addListener(() => {
+  // The user's own two lists first: they are global, on whatever the gambling
+  // switch says, and must not wait for its download.
+  applyCustomBlocks();
+  applyAllowlist();
+  applyGambling().catch((err) => console.error("[Sieve] gambling blocker:", err));
 });
 
 // ===========================================================================
@@ -705,10 +599,19 @@ async function ensureOffscreenDoc() {
 const OFFSCREEN_IDLE_ALARM = "sieveOffscreenIdle";
 const OFFSCREEN_IDLE_MS = 10 * 60 * 1000;
 const OFFSCREEN_CHECK_MINUTES = 5;
+// Kept in session storage as well as here. The worker is torn down between
+// alarms, so with only a variable every look at the clock began from nothing:
+// the ten minutes never passed, and the model stayed until the browser closed.
+const LAST_CLASSIFY_KEY = "offscreenLastClassify";
+const LAST_CLASSIFY_SAVE_MS = 60 * 1000;
 let lastClassifyTs = 0;
+let lastClassifySaved = 0;
 
 function keepOffscreenAlive() {
   lastClassifyTs = Date.now();
+  if (lastClassifyTs - lastClassifySaved < LAST_CLASSIFY_SAVE_MS) return;
+  lastClassifySaved = lastClassifyTs;
+  chrome.storage.session?.set({ [LAST_CLASSIFY_KEY]: lastClassifyTs }).catch(() => {});
   // A periodic alarm rather than a timer: the worker itself is torn down
   // between classifies, and a setTimeout would go with it.
   chrome.alarms?.create(OFFSCREEN_IDLE_ALARM, {
@@ -722,14 +625,15 @@ async function closeOffscreenIfIdle() {
     await chrome.alarms?.clear(OFFSCREEN_IDLE_ALARM);
     return;
   }
-  // lastClassifyTs is zero after a worker restart. That is not evidence the
-  // model is idle — it is evidence we have forgotten. Start the clock again
-  // rather than closing a document that may be in active use.
-  if (lastClassifyTs === 0) {
-    lastClassifyTs = Date.now();
+  const stored = await chrome.storage.session?.get({ [LAST_CLASSIFY_KEY]: 0 });
+  const last = Math.max(lastClassifyTs, (stored && stored[LAST_CLASSIFY_KEY]) || 0);
+  if (last === 0) {
+    // Nothing on record: start the clock rather than close a document that may
+    // be in use.
+    keepOffscreenAlive();
     return;
   }
-  if (Date.now() - lastClassifyTs < OFFSCREEN_IDLE_MS) return;
+  if (Date.now() - last < OFFSCREEN_IDLE_MS) return;
   try {
     await chrome.offscreen.closeDocument();
   } catch {
@@ -845,10 +749,8 @@ async function allowSiteFromBlockedPage(rawDomain) {
 
   // Confirm the priority-2 allow rule now covers this domain before we greenlight
   // navigation (the write chain swallows errors, so verify rather than assume).
-  const rules = await chrome.declarativeNetRequest.getDynamicRules();
-  const live = rules.some(
-    (r) => r.id === ALLOW_ID_START && r.condition?.requestDomains?.includes(domain)
-  );
+  const rules = await rulesById([ALLOW_ID_START]);
+  const live = rules.some((r) => r.condition?.requestDomains?.includes(domain));
   return live ? { ok: true, domain } : { ok: false, error: "rule not applied", domain };
 }
 
@@ -860,8 +762,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ url: fresh ? rec.url : null });
     return false; // sync
   }
+  // A page whose title matched the blocked list (content/custom-block.js). No
+  // network rule was involved, and it may have been open for hours.
+  if (message?.type === "SIEVE_PAGE_BLOCKED") {
+    if (sender.tab && !sender.frameId && /^https?:/.test(sender.url || "")) {
+      lastTopNavByTab.set(sender.tab.id, { url: sender.url, ts: Date.now() });
+    }
+    return false;
+  }
   if (message?.type === "SIEVE_ALLOW_SITE") {
-    allowSiteFromBlockedPage(message.domain).then(sendResponse);
+    // The block page is web accessible, so a website can put it in a frame and
+    // dress up its button as something else. Only the page itself counts.
+    if (!fromOwnPage(sender) || sender.frameId) {
+      sendResponse({ ok: false, error: "not allowed" });
+      return false;
+    }
+    allowSiteFromBlockedPage(message.domain).then(sendResponse, (err) =>
+      sendResponse({ ok: false, error: String((err && err.message) || err) })
+    );
+    return true; // async
+  }
+  if (message?.type === "SIEVE_VERIFY_PIN") {
+    // Any of Sieve's content scripts may ask: verify() counts wrong PINs and
+    // stops answering after a few, whoever is asking.
+    self.SieveGuardian.verify(message.pin).then(
+      (ok) => sendResponse({ ok }),
+      (err) => sendResponse({ error: String((err && err.message) || err) })
+    );
     return true; // async
   }
   // From the Search Result Filter's "why is this here?" popover. A content

@@ -38,23 +38,68 @@ function updateLabel(label, enabled) {
   label.classList.toggle("is-on", enabled);
 }
 
-// Wire one module toggle: reflect the saved state, and save + apply on change.
+// Wire one module toggle: reflect the saved state, save + apply on change, and
+// follow it when Settings changes it.
 // Turning a module OFF is a protection-weakening action, so it goes through the
 // Guardian gate (asks for the PIN when one is set); turning it ON is always free.
 async function wireToggle(toggle, label, storageKey, moduleName, defaultEnabled = true) {
-  const stored = await chrome.storage.local.get({ [storageKey]: defaultEnabled });
-  toggle.checked = stored[storageKey];
-  updateLabel(label, toggle.checked);
+  const show = (on) => {
+    toggle.checked = !!on;
+    updateLabel(label, !!on);
+  };
 
   toggle.addEventListener("change", async () => {
+    // Read before the lock asks: a change from elsewhere can move the switch
+    // while its dialog is open.
+    const on = toggle.checked;
     if (!(await SieveGuardian.gateToggleOff(toggle, `Turn off ${moduleName}`))) return;
-    updateLabel(label, toggle.checked);
-    chrome.runtime.sendMessage({
-      type: SET_MODULE_STATE,
-      key: storageKey,
-      enabled: toggle.checked,
-    });
+    show(on);
+    showToggleProblem(toggle, "");
+    if (await setModuleState(storageKey, on)) return;
+    if (toggle.checked === on) show(!on);
+    showToggleProblem(toggle, "That didn't go through, so nothing changed. Try again.");
   });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes[storageKey]) return;
+    const { newValue } = changes[storageKey];
+    show(newValue === undefined ? defaultEnabled : newValue);
+  });
+
+  const stored = await chrome.storage.local.get({ [storageKey]: defaultEnabled });
+  show(stored[storageKey]);
+}
+
+// Ask the service worker to switch a module; resolves whether it did. It saves
+// the setting first and applies it second, so after a failure the setting is
+// put back too: what is saved, shown and enforced should be the same thing.
+// (options.js does the same for the switches in Settings.)
+async function setModuleState(key, enabled) {
+  let reply;
+  try {
+    reply = await chrome.runtime.sendMessage({ type: SET_MODULE_STATE, key, enabled });
+  } catch (err) {
+    reply = { error: String((err && err.message) || err) };
+  }
+  if (reply && reply.ok) return true;
+  console.error("[Sieve] could not switch", key, (reply && reply.error) || "no answer from the service worker");
+  const stored = await chrome.storage.local.get(key);
+  if (stored[key] === enabled) await chrome.storage.local.set({ [key]: !enabled });
+  return false;
+}
+
+// One line under a switch's description; "" clears it.
+function showToggleProblem(toggle, text) {
+  const info = toggle.closest(".toggle-row").querySelector(".toggle-info");
+  let note = info.querySelector(".toggle-error");
+  if (!note) {
+    if (!text) return;
+    note = document.createElement("span");
+    note.className = "toggle-error";
+    note.setAttribute("role", "alert");
+    info.append(note);
+  }
+  note.textContent = text;
+  note.hidden = !text;
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -101,7 +146,7 @@ document.addEventListener("DOMContentLoaded", () => {
   updateStatusBanner();
   updateTop();
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && MODULE_KEYS.some((k) => changes[k])) updateStatusBanner();
+    if (area === "local" && STATUS_KEYS.some((k) => changes[k])) updateStatusBanner();
     if (area === "local" && TOP_KEYS.some((k) => changes[k])) updateTop();
     if (area === "local" && (changes[POPUP_KEY] || changes.proLicence)) arrangePopup();
   });
@@ -154,6 +199,33 @@ const MODULE_DEFAULTS = {
 };
 const MODULE_KEYS = Object.keys(MODULE_DEFAULTS);
 
+// The rest of what can be running, which the count left out: with the modules
+// off and ads still being blocked it said "Every filter is switched off".
+// Counted the way Settings shows them: one Ads switch over five keys
+// (ADBLOCK_KEYS in options/options.js), and one for each site cleaned up.
+const AD_KEYS = [
+  "ssAdNetworkEnabled",
+  "ssYouTubeAdsEnabled",
+  "ssFacebookAdsEnabled",
+  "ssAntiAdblockEnabled",
+  "ssAdSlotCollapseEnabled",
+];
+const STATUS_DEFAULTS = {
+  ...MODULE_DEFAULTS,
+  ...Object.fromEntries(AD_KEYS.map((k) => [k, false])),
+  ssFloatVideoEnabled: false,
+  urlShortenerResolverEnabled: true,
+  siteCleanup: {},
+};
+const STATUS_KEYS = Object.keys(STATUS_DEFAULTS);
+
+function countRunning(stored) {
+  const single = [...MODULE_KEYS, "ssFloatVideoEnabled", "urlShortenerResolverEnabled"];
+  const ads = AD_KEYS.some((k) => stored[k]) ? 1 : 0;
+  const sites = Object.values(stored.siteCleanup || {}).filter((site) => site && site.enabled).length;
+  return single.filter((k) => stored[k]).length + ads + sites;
+}
+
 function fillVersion() {
   const el = document.getElementById("version");
   if (el) el.textContent = "v" + chrome.runtime.getManifest().version;
@@ -166,8 +238,7 @@ async function updateStatusBanner() {
   if (!el) return;
   const title = document.getElementById("status-title");
   const off = document.getElementById("status-off");
-  const stored = await chrome.storage.local.get({ ...MODULE_DEFAULTS });
-  const active = MODULE_KEYS.filter((k) => stored[k]).length;
+  const active = countRunning(await chrome.storage.local.get({ ...STATUS_DEFAULTS }));
   if (active === 0) {
     title.textContent = "Off";
     el.className = "status-stamp disabled";
@@ -794,6 +865,7 @@ function renderReceipt(report, force) {
 
   empty.hidden = tricks.length > 0;
   if (!report) empty.textContent = "Sieve can't read this page.";
+  else if (report.allowed) empty.textContent = "This site is on your allowlist, so nothing here is checked.";
   else if (!report.enabled && tells.length === 0) empty.textContent = "The Dark Pattern Blocker is off.";
   else empty.textContent = "No tricks spotted on this page.";
 
@@ -885,23 +957,12 @@ function updateDarkPatternsCount(tricks) {
 }
 
 function setupDarkPatterns() {
-  const masterToggle = document.getElementById("dark-patterns-toggle");
-  const masterLabel = document.getElementById("dark-patterns-state");
-
-  chrome.storage.local.get({ darkPatternsEnabled: true }).then((stored) => {
-    masterToggle.checked = stored.darkPatternsEnabled;
-    updateLabel(masterLabel, masterToggle.checked);
-  });
-
-  masterToggle.addEventListener("change", async () => {
-    if (!(await SieveGuardian.gateToggleOff(masterToggle, "Turn off the Dark Pattern Blocker"))) return;
-    updateLabel(masterLabel, masterToggle.checked);
-    chrome.runtime.sendMessage({
-      type: SET_MODULE_STATE,
-      key: "darkPatternsEnabled",
-      enabled: masterToggle.checked,
-    });
-  });
+  wireToggle(
+    document.getElementById("dark-patterns-toggle"),
+    document.getElementById("dark-patterns-state"),
+    "darkPatternsEnabled",
+    "the Dark Pattern Blocker"
+  );
 }
 
 // ===========================================================================
@@ -975,23 +1036,12 @@ async function refreshToxicHiderCount() {
 }
 
 function setupToxicHider() {
-  const masterToggle = document.getElementById("toxic-hider-toggle");
-  const masterLabel = document.getElementById("toxic-hider-state");
-
-  chrome.storage.local.get({ toxicHiderEnabled: true }).then((stored) => {
-    masterToggle.checked = stored.toxicHiderEnabled;
-    updateLabel(masterLabel, masterToggle.checked);
-  });
-
-  masterToggle.addEventListener("change", async () => {
-    if (!(await SieveGuardian.gateToggleOff(masterToggle, "Turn off the Toxic Comment Hider"))) return;
-    updateLabel(masterLabel, masterToggle.checked);
-    chrome.runtime.sendMessage({
-      type: SET_MODULE_STATE,
-      key: "toxicHiderEnabled",
-      enabled: masterToggle.checked,
-    });
-  });
+  wireToggle(
+    document.getElementById("toxic-hider-toggle"),
+    document.getElementById("toxic-hider-state"),
+    "toxicHiderEnabled",
+    "the Toxic Comment Hider"
+  );
 
   refreshToxicHiderCount();
 }
@@ -1237,27 +1287,16 @@ async function refreshPopupHijack() {
 }
 
 function setupPopupHijack() {
-  const toggle = document.getElementById("popup-hijack-toggle");
-  const label = document.getElementById("popup-hijack-state");
   const viewBtn = document.getElementById("popup-hijack-view");
   const listEl = document.getElementById("popup-hijack-list");
 
-  // OFF by default — unlike wireToggle(), which defaults modules to ON.
-  chrome.storage.local.get({ popupHijackEnabled: false }).then((stored) => {
-    toggle.checked = !!stored.popupHijackEnabled;
-    updateLabel(label, toggle.checked);
-  });
-
-  toggle.addEventListener("change", async () => {
-    if (!(await SieveGuardian.gateToggleOff(toggle, "Turn off the Popup & Click Hijack Blocker")))
-      return;
-    updateLabel(label, toggle.checked);
-    chrome.runtime.sendMessage({
-      type: SET_MODULE_STATE,
-      key: "popupHijackEnabled",
-      enabled: toggle.checked,
-    });
-  });
+  wireToggle(
+    document.getElementById("popup-hijack-toggle"),
+    document.getElementById("popup-hijack-state"),
+    "popupHijackEnabled",
+    "the Popup & Click Hijack Blocker",
+    false // opt-in: off by default
+  );
 
   viewBtn.addEventListener("click", () => {
     listEl.hidden = !listEl.hidden;

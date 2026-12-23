@@ -15,6 +15,7 @@
     predictionMarketEnabled: "Prediction Markets Blocker",
     doomscrollEnabled: "Doomscroll Stopper",
     darkPatternsEnabled: "Dark Pattern Blocker",
+    darkPatternCookieAutoRejectEnabled: "Cookie Auto-Reject",
     popupHijackEnabled: "Popup & Click Hijack Blocker",
     urlShortenerResolverEnabled: "URL Shortener Resolver",
     fpScamEnabled: "Financial Protection — Scam sites",
@@ -34,6 +35,13 @@
     ssAiChatbotsEnabled: "AI Blocker — AI chatbots & assistants",
     ssAiWritingEnabled: "AI Blocker — AI writing & homework tools",
     ssAiCompanionsEnabled: "AI Blocker — AI companions & roleplay",
+    // One switch in Settings over five keys (ADBLOCK_KEYS in options/options.js),
+    // so one name, and one line on the list of what was switched on.
+    ssAdNetworkEnabled: "Ad Blocker",
+    ssYouTubeAdsEnabled: "Ad Blocker",
+    ssFacebookAdsEnabled: "Ad Blocker",
+    ssAntiAdblockEnabled: "Ad Blocker",
+    ssAdSlotCollapseEnabled: "Ad Blocker",
   };
 
   // Which modules each wizard path enables. NB: the Game Blocker and AI Blocker
@@ -41,6 +49,10 @@
   // game site, or every AI assistant, is not an obvious default for anyone who
   // did not ask for it by name, so they stay deliberate opt-ins on the settings
   // page. "all" picks them up automatically via Object.keys below.
+  //
+  // Three things are in no path at all, "all" included, because each rearranges
+  // sites in a way people should pick for themselves: Site cleanup, the Search
+  // Result Filter, and un-sticking floating videos. The page says so.
   const PATHS = {
     family: [
       "badLanguageEnabled",
@@ -55,6 +67,7 @@
     ],
     scams: [
       "ssSafetyEnabled",
+      "ssFraudEnabled",
       "ssPiracyEnabled",
       "ssCryptojackingEnabled",
       "ssAiSlopEnabled",
@@ -69,17 +82,46 @@
 
   // Reuse the same central toggle plumbing the popup/options pages use:
   // SET_MODULE_STATE is handled by background/service-worker.js.
+  // The ones that bring block lists with them.
+  const HEAVY_PATHS = ["family", "scams", "all"];
+
+  // Resolves whether the service worker switched it on.
   async function enableModule(key) {
-    await chrome.runtime.sendMessage({ type: SET_MODULE_STATE, key, enabled: true });
+    try {
+      const reply = await chrome.runtime.sendMessage({ type: SET_MODULE_STATE, key, enabled: true });
+      if (reply && reply.ok) return true;
+      console.error("[Sieve] could not switch on", key, reply && reply.error);
+    } catch (err) {
+      console.error("[Sieve] could not switch on", key, err);
+    }
+    return false;
   }
 
+  // Everything is saved in one write, as the switches in Settings save it, and
+  // each blocker builds its rules after that. One key at a time, each write
+  // waited for the rules of the one before: "I want it all" took a minute and a
+  // half on a new install, and closing the page part-way lost the rest.
+  //
+  // The gambling blocker is the exception: only the service worker can switch
+  // that one on. It is on from the start, so there is rarely anything to do.
+  //
+  // The page then says which went on and which did not.
   async function applyPath(path) {
+    const { gamblingEnabled } = await chrome.storage.local.get({ gamblingEnabled: true });
     const keys = PATHS[path] || [];
-    // Enable sequentially so DNR rule updates in the service worker don't race.
-    for (const key of keys) {
-      await enableModule(key);
+    const asked = keys.filter((key) => key === "gamblingEnabled" && !gamblingEnabled);
+    const saved = keys.filter((key) => !asked.includes(key));
+    const on = [];
+    const failed = [];
+    try {
+      await chrome.storage.local.set(Object.fromEntries(saved.map((key) => [key, true])));
+      on.push(...saved);
+    } catch (err) {
+      console.error("[Sieve] could not save the choice:", err);
+      failed.push(...saved);
     }
-    return keys;
+    for (const key of asked) ((await enableModule(key)) ? on : failed).push(key);
+    return { on, failed };
   }
 
   function setLoading(isLoading) {
@@ -88,19 +130,20 @@
     veil.hidden = !isLoading;
   }
 
-  function disableWizard() {
+  function setWizardUsed(used) {
     const buttons = document.querySelectorAll("#wizard-options .wizard-option");
     buttons.forEach((btn) => {
-      btn.disabled = true;
-      btn.classList.add("is-used");
+      btn.disabled = used;
+      btn.classList.toggle("is-used", used);
     });
   }
 
-  function labelForKey(key) {
-    return MODULE_LABELS[key] || key;
+  // The names behind some keys, each once.
+  function labelsFor(keys) {
+    return [...new Set(keys.map((key) => MODULE_LABELS[key] || key))];
   }
 
-  function renderConfirmation(path, keys) {
+  function renderConfirmation(path, { on, failed }) {
     const body = document.getElementById("confirmation-body");
     body.textContent = "";
 
@@ -109,17 +152,35 @@
       p.textContent = "Nothing extra was switched on. Turn on whatever you want from Settings.";
       body.appendChild(p);
     } else {
-      const intro = document.createElement("p");
-      intro.textContent = `Switched on ${keys.length} protection${keys.length === 1 ? "" : "s"}:`;
-      body.appendChild(intro);
+      const names = labelsFor(on);
+      if (names.length) {
+        const intro = document.createElement("p");
+        intro.textContent = `Switched on ${names.length} protection${names.length === 1 ? "" : "s"}:`;
+        body.appendChild(intro);
 
-      const ul = document.createElement("ul");
-      for (const key of keys) {
-        const li = document.createElement("li");
-        li.textContent = labelForKey(key);
-        ul.appendChild(li);
+        const ul = document.createElement("ul");
+        for (const name of names) {
+          const li = document.createElement("li");
+          li.textContent = name;
+          ul.appendChild(li);
+        }
+        body.appendChild(ul);
+
+        // Saved at once, but the browser takes its time over long block lists.
+        if (HEAVY_PATHS.includes(path)) {
+          const p = document.createElement("p");
+          p.textContent = "The longer block lists finish loading over the next minute or two.";
+          body.appendChild(p);
+        }
       }
-      body.appendChild(ul);
+      if (failed.length) {
+        const p = document.createElement("p");
+        p.className = "pin-error";
+        p.setAttribute("role", "alert");
+        p.textContent = `Couldn't switch on: ${labelsFor(failed).join(", ")}. Choose again above, or try from Settings.`;
+        body.appendChild(p);
+        setWizardUsed(false);
+      }
     }
 
     // (The "you can change this in Settings" line lives once, under the
@@ -129,38 +190,30 @@
   }
 
   async function onPathChosen(path) {
-    disableWizard();
+    setWizardUsed(true);
 
     if (path === "skip") {
-      renderConfirmation(path, []);
+      renderConfirmation(path, { on: [], failed: [] });
       return;
     }
 
     // Show a loading veil for module-heavy paths so the page doesn't feel frozen.
-    const heavyPaths = ["family", "scams", "all"];
-    const showVeil = heavyPaths.includes(path);
-    if (showVeil) setLoading(true);
+    if (HEAVY_PATHS.includes(path)) setLoading(true);
 
-    try {
-      const keys = await applyPath(path);
+    const result = await applyPath(path);
+    setLoading(false);
 
-      if (path === "family") {
-        // Family path: enable modules first, then ask for the PIN.
-        window._lastChosenPath = path;
-        window._lastEnabledKeys = keys;
-        setLoading(false);
-        document.getElementById("pin-setup").hidden = false;
-        document.getElementById("pin-setup").scrollIntoView({ behavior: "smooth", block: "nearest" });
-        return;
-      }
-
-      setLoading(false);
-      renderConfirmation(path, keys);
-    } catch (err) {
-      setLoading(false);
-      console.error("[Sieve] failed to apply onboarding path:", err);
-      renderConfirmation(path, []);
+    // Family path: enable modules first, then offer the PIN. Not when there is
+    // one already: this page can be opened again at any time, and this step
+    // would be a way to replace a PIN without knowing it.
+    if (path === "family" && !(await SieveGuardian.isEnabled())) {
+      window._lastChosenPath = path;
+      window._lastResult = result;
+      document.getElementById("pin-setup").hidden = false;
+      document.getElementById("pin-setup").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
     }
+    renderConfirmation(path, result);
   }
 
   function setupWizard() {
@@ -215,7 +268,10 @@
       }
 
       try {
-        await SieveGuardian.setPin(pin);
+        if ((await SieveGuardian.setPin(pin)) === false) {
+          showError("A PIN is already set. You can change it in Settings, under Lock.");
+          return;
+        }
         formEl.hidden = true;
         successEl.hidden = false;
       } catch (err) {
@@ -226,7 +282,7 @@
 
     function finishPinStep() {
       document.getElementById("pin-setup").hidden = true;
-      renderConfirmation(window._lastChosenPath, window._lastEnabledKeys || []);
+      renderConfirmation(window._lastChosenPath, window._lastResult || { on: [], failed: [] });
     }
 
     setBtn.addEventListener("click", setPin);

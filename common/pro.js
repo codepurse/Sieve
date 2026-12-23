@@ -37,6 +37,9 @@
 //     Otherwise a refunded key on a machine that cannot reach Polar would keep
 //     Pro for as long as Polar stayed out of reach (BlockNSFW's supporter.js
 //     pauses the same way).
+//   - A wrong no puts itself right. A refusal that is not Polar's own (an
+//     office network in the way, an address that moved) is no answer at all,
+//     and a key Polar says it does not know is asked about again each week.
 //   - Losing Pro never weakens a protection. Nothing that protects asks this
 //     module anything, and nothing here clears or changes their state.
 //
@@ -282,8 +285,8 @@
 
   // --- Asking Polar -----------------------------------------------------------
 
-  // One request. { status, body } when Polar answered (body null when there was
-  // none to read), or { offline: true } when it did not.
+  // One request. { status, body } when an answer came (body null when there was
+  // none to read), or { offline: true } when none did.
   async function call(path, payload) {
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), TIMEOUT_MS) : null;
@@ -302,18 +305,25 @@
     } finally {
       if (timer) clearTimeout(timer);
     }
-    if (!res.ok || res.status === 204) return { status: res.status, body: null };
+    if (res.status === 204) return { status: 204, body: null };
     try {
       return { status: res.status, body: await res.json() };
     } catch {
-      return { offline: true }; // an answer that could not be read is no answer
+      // A yes that could not be read is no answer. A refusal that could not be
+      // is still a refusal, though not one of Polar's (see saysNo).
+      return res.ok ? { offline: true } : { status: res.status, body: null };
     }
   }
 
   // A 4xx is Polar saying no: an unknown key (404), a malformed one (422), a
   // key it will not validate (403). Rate limits and timeouts are not answers.
-  function saysNo(status) {
-    return status >= 400 && status < 500 && status !== 408 && status !== 429;
+  //
+  // Only in Polar's own words, { "error": "ResourceNotFound", ... }. A network
+  // that blocks the address, or a sign-in page in the way, answers 403 or 404
+  // too, and so does Polar's server for an address it no longer has (that one
+  // has only a "detail"): none of them knows anything about the key.
+  function saysNo({ status, body }) {
+    return status >= 400 && status < 500 && status !== 408 && status !== 429 && !!body && typeof body.error === "string";
   }
 
   const NO = { ok: true, status: "invalid", benefitId: "", displayKey: "", expiresAt: null, limit: 0 };
@@ -345,7 +355,7 @@
     const r = await call("/v1/customer-portal/license-keys/validate", payload);
     if (r.offline) return { ok: false, offline: true };
     if (r.status >= 200 && r.status < 300 && r.body) return readAnswer(r.body);
-    if (saysNo(r.status)) return NO;
+    if (saysNo(r)) return NO;
     return { ok: false, offline: true };
   }
 
@@ -358,9 +368,8 @@
       label: deviceLabel(),
     });
     if (r.offline) return { ok: false, offline: true };
-    if (r.status === 403) return { ok: false, status: "full", limit };
     if (r.status >= 200 && r.status < 300 && r.body && r.body.id) return { ok: true, activationId: String(r.body.id) };
-    if (saysNo(r.status)) return { ok: false, status: "invalid" };
+    if (saysNo(r)) return r.status === 403 ? { ok: false, status: "full", limit } : { ok: false, status: "invalid" };
     return { ok: false, offline: true };
   }
 
@@ -439,9 +448,13 @@
   // Re-check a granted licence once it is a week old. A refund shows up as
   // "revoked" and a place given back as "removed"; both are kept (so the
   // settings page can say what happened) rather than deleted.
+  //
+  // One Polar did not know ("invalid") is asked about again each week as well,
+  // with the place it had: only a key that was once granted is ever stored, so
+  // that no may have been a mistake, and the buyer should not have to notice.
   async function refreshIfDue(now = Date.now()) {
     const licence = await getLicence();
-    if (!licence || licence.status !== "granted") return { checked: false };
+    if (!licence || (licence.status !== "granted" && licence.status !== "invalid")) return { checked: false };
     // A clock moved backwards would otherwise postpone the check for as long
     // as it was moved; checking early costs nothing. Nor does checking a
     // licence that isProState will not trust: Polar's answer settles it.
@@ -471,7 +484,7 @@
       const plain = await validate(key);
       if (!plain.ok) return { checked: false, offline: true };
       if (statusOf(plain, now) === "granted") return done(licenceFrom(key, plain, now, "", "removed"));
-      return done(licenceFrom(key, plain, now, ""));
+      return done(licenceFrom(key, plain, now, activationId));
     }
     return done(licenceFrom(key, answer, now, ""));
   }
@@ -483,7 +496,7 @@
   //   { ok: true } | { ok: false, offline: true }
   async function release() {
     const licence = await getLicence();
-    if (licence && licence.activationId && licence.status === "granted") {
+    if (licence && licence.activationId && (licence.status === "granted" || licence.status === "invalid")) {
       if (!(await hasConsent())) return { ok: false, offline: true, reason: "no-consent" };
       const r = await call("/v1/customer-portal/license-keys/deactivate", {
         key: licence.key,
@@ -491,7 +504,7 @@
         activation_id: licence.activationId,
       });
       // 404: Polar has no such place any more, which is what was asked for.
-      const given = !r.offline && ((r.status >= 200 && r.status < 300) || r.status === 404);
+      const given = !r.offline && ((r.status >= 200 && r.status < 300) || (r.status === 404 && saysNo(r)));
       if (!given) return { ok: false, offline: true };
     }
     await chrome.storage.local.remove(LICENCE_KEY);

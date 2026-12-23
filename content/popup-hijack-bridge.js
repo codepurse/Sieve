@@ -3,16 +3,17 @@
 //
 // The MAIN-world half (popup-hijack-blocker.js) does the actual blocking but
 // can't use chrome.* APIs. This isolated companion owns what needs them:
-//   - reads the popupHijackEnabled toggle AND the per-site whitelist, and tells
-//     the MAIN half whether to act on THIS host (enabled + whitelisted)
+//   - reads the popupHijackEnabled toggle, the per-site whitelist and the shared
+//     allowlist, and tells the MAIN half whether to act on THIS page
 //   - forwards each blocked popup to the background relay (chrome.storage.session)
 //
 // It does NOT write the whitelist. It used to, on a message from the MAIN half —
 // see the note on the message listener for why that had to go.
 //
-// Talks to the MAIN half over window.postMessage on the shared window. That
-// channel is READABLE AND FORGEABLE BY THE PAGE, because both halves live in the
-// same window; treat everything arriving on it as untrusted input.
+// It SPEAKS to the MAIN half through events whose names the page cannot know
+// ("On and off" in the other file). It LISTENS over window.postMessage on the
+// shared window, which is READABLE AND FORGEABLE BY THE PAGE, because both
+// halves live in the same window; treat everything arriving as untrusted input.
 
 (() => {
   "use strict";
@@ -23,28 +24,39 @@
   const TAG = "__sievePopupHijack";
   const ENABLED_KEY = "popupHijackEnabled"; // chrome.storage.local, OFF by default
   const WHITELIST_KEY = "popupHijackWhitelist"; // array of hostnames allowed to open popups
+  const DEFAULTS = { [ENABLED_KEY]: false, [WHITELIST_KEY]: [], allowlist: [] };
 
-  let enabled = false;
-  let whitelist = [];
-  const host = location.hostname;
-
-  function isWhitelisted() {
-    return whitelist.includes(host);
+  // The site in the address bar, which is what both lists are about: a player
+  // or a payment form in a frame of an allowed site is part of that site. A
+  // frame from elsewhere cannot read the top address, but Chrome tells it which
+  // site that is. Where the browser does not, the frame goes by its own.
+  let host = location.hostname;
+  try {
+    host = window.top.location.hostname;
+  } catch {
+    try {
+      host = new URL([...location.ancestorOrigins].pop()).hostname;
+    } catch {
+      /* no ancestorOrigins, or a top page without a site of its own */
+    }
   }
+
+  let on = null; // blocking on this page? null until storage has answered
 
   // ---------------------------------------------------------------------------
   // Talk to the MAIN half
   // ---------------------------------------------------------------------------
-  function postToMain(kind, extra) {
-    try {
-      window.postMessage({ [TAG]: true, dir: "to-main", kind, ...extra }, "*");
-    } catch {
-      /* ignore */
-    }
-  }
+  const key = crypto.getRandomValues(new Uint32Array(4)).join("-");
   function pushConfig() {
-    postToMain("config", { enabled, whitelisted: isWhitelisted() });
+    if (on !== null) window.dispatchEvent(new Event(key + (on ? "1" : "0")));
   }
+  function offerKey() {
+    window.dispatchEvent(new CustomEvent(TAG, { detail: key }));
+    pushConfig();
+  }
+  // Answered once: after that the MAIN half has the key and nobody else may ask.
+  window.addEventListener(TAG + "?", offerKey, { once: true });
+  offerKey();
 
   window.addEventListener(
     "message",
@@ -68,9 +80,7 @@
       // module exists to stop being the obvious ones to do it. That case is
       // gone; the whitelist is now only written from the toolbar popup, which a
       // page cannot reach. See the note in content/popup-hijack-blocker.js.
-      if (d.kind === "hello") {
-        pushConfig();
-      } else if (d.kind === "blocked" && d.entry) {
+      if (d.kind === "blocked" && d.entry) {
         // Safe to forge: the worst a page achieves is putting a line in its own
         // tab's blocked-popup list, which is per-tab, capped, and rendered as
         // text. It cannot change a setting.
@@ -130,8 +140,7 @@
   SHARED.subscribers = SHARED.subscribers || new Set();
 
   function publish() {
-    SHARED.enabled = enabled;
-    SHARED.whitelisted = isWhitelisted();
+    SHARED.enabled = on; // off for an allowed site too, so they stand down there
     for (const fn of SHARED.subscribers) {
       try {
         fn(SHARED.enabled);
@@ -152,16 +161,22 @@
     return SHARED.ready.then(() => SHARED.enabled);
   };
 
+  // The whitelist holds exact hosts; the shared allowlist covers subdomains.
+  const bare = (value) => String(value).trim().toLowerCase().replace(/^www\./, "");
+
   async function loadConfig() {
+    let next = false;
     try {
-      const stored = await chrome.storage.local.get({ [ENABLED_KEY]: false, [WHITELIST_KEY]: [] });
-      enabled = !!stored[ENABLED_KEY];
-      whitelist = Array.isArray(stored[WHITELIST_KEY]) ? stored[WHITELIST_KEY] : [];
+      const stored = await chrome.storage.local.get(DEFAULTS);
+      next =
+        !!stored[ENABLED_KEY] &&
+        ![].concat(stored[WHITELIST_KEY]).includes(host) &&
+        ![].concat(stored.allowlist).some((site) => ("." + bare(host)).endsWith("." + bare(site)));
     } catch {
-      enabled = false;
-      whitelist = [];
+      /* off */
     }
-    publish();
+    on = next;
+    publish(); // the two detectors listen here instead of registering their own
     if (resolveReady) {
       resolveReady();
       resolveReady = null;
@@ -170,34 +185,7 @@
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local") return;
-    let changed = false;
-    if (changes[ENABLED_KEY]) {
-      enabled = !!changes[ENABLED_KEY].newValue;
-      changed = true;
-    }
-    if (changes[WHITELIST_KEY]) {
-      whitelist = Array.isArray(changes[WHITELIST_KEY].newValue) ? changes[WHITELIST_KEY].newValue : [];
-      changed = true;
-    }
-    if (changed) {
-      publish(); // the two detectors listen here instead of registering their own
-      pushConfig();
-    }
-  });
-
-  // ---------------------------------------------------------------------------
-  // Popup messaging (live toggle from the popup pushes straight to the tab).
-  // ---------------------------------------------------------------------------
-  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (!message) return false;
-    if (message.type === "SET_MODULE_STATE" && message.key === ENABLED_KEY) {
-      enabled = !!message.enabled;
-      pushConfig();
-      sendResponse({ ok: true });
-      return false;
-    }
-    return false;
+    if (area === "local" && Object.keys(DEFAULTS).some((k) => k in changes)) loadConfig();
   });
 
   loadConfig();

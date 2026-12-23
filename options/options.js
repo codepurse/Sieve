@@ -8,19 +8,44 @@ const SET_MODULE_STATE = "SET_MODULE_STATE";
 
 // --- input normalizers / validators -------------------------------------
 
-// Reduce user input to a bare, matchable domain (no scheme / path / www).
+// A name in another script, the way browsers and block rules spell it:
+// "münchen.de" is "xn--mnchen-3ya.de". Anything else comes back untouched.
+function asciiHost(host) {
+  if (!/[^\x00-\x7f]/.test(host)) return host;
+  try {
+    return new URL(`http://${host}`).hostname;
+  } catch {
+    return host; // not a host at all; the validator says so
+  }
+}
+
+// Reduce user input to a bare, matchable domain, whatever it was copied from:
+// no scheme, sign-in, port, path or "#…", no "*." or "www." in front, and no
+// dot at the end.
 function normalizeDomain(input) {
-  return input
+  const host = String(input || "")
     .trim()
     .toLowerCase()
-    .replace(/^https?:\/\//, "")
+    .replace(/^([a-z][a-z0-9+.-]*:)?\/\//, "")
+    .split(/[/?#]/)[0]
+    .split("@")
+    .pop()
+    .replace(/:\d*$/, "")
+    .replace(/^(\*?\.)+/, "")
     .replace(/^www\./, "")
-    .split("/")[0]
-    .split("?")[0]
-    .split(":")[0];
+    .replace(/\.+$/, "");
+  return asciiHost(host);
 }
+// Labels that could be a real name, ending in one with a letter in it — or a
+// plain IP address. "1.5" is neither.
 function isValidDomain(domain) {
-  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain);
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(domain)) return true;
+  const labels = domain.split(".");
+  return (
+    labels.length > 1 &&
+    labels.every((label) => /^[a-z0-9-]+$/.test(label) && !/^-|-$/.test(label)) &&
+    /[a-z]/.test(labels[labels.length - 1])
+  );
 }
 
 // --- blocked-sites entries ------------------------------------------------
@@ -41,7 +66,15 @@ function normalizeBlockEntry(input) {
   // The rest are canonicalised, so "https://WWW.Example.com/" and "example.com"
   // are recognised as the same entry rather than saved twice.
   if (parsed.kind === "tld") return "." + parsed.tld;
-  if (parsed.kind === "wildcard") return parsed.host + parsed.path;
+  if (parsed.kind === "wildcard") {
+    // A sign-in in front or a "#…" behind is how some addresses get copied. A
+    // site never sees either, so an entry that kept one would match nothing.
+    const cleaned = KeywordPattern.parseListEntry(
+      raw.replace(/#.*$/, "").replace(/^([a-z][a-z0-9+.-]*:)?(\/\/)?[^/?]*@/i, "")
+    );
+    const { host, path } = cleaned.kind === "wildcard" ? cleaned : parsed;
+    return host + path;
+  }
   return raw;
 }
 
@@ -89,6 +122,35 @@ async function setList(key, list) {
   await chrome.storage.local.set({ [key]: list });
 }
 
+// Change one entry of a key that holds many (every cleaned-up site, every
+// Doomscroll limit): read it fresh, change that entry, write it back. The page
+// used to write back the copy it read when it opened, which quietly undid
+// whatever a second settings tab had changed since. One at a time, so two quick
+// clicks cannot read the same copy.
+let storedUpdates = Promise.resolve();
+function updateStored(key, change) {
+  const run = storedUpdates.then(async () => {
+    const stored = (await chrome.storage.local.get({ [key]: {} }))[key];
+    const value = stored && typeof stored === "object" ? { ...stored } : {};
+    change(value);
+    await chrome.storage.local.set({ [key]: value });
+  });
+  storedUpdates = run.catch(() => {});
+  return run;
+}
+
+// Keep a control in step with its key. The popup, the block page and a second
+// settings tab write the same ones, and a switch that still says ON for
+// something already off asks for the PIN to turn it off again. `apply` gets the
+// new value, or the key's default when it was removed.
+function followKey(key, apply) {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes[key]) return;
+    const { newValue } = changes[key];
+    apply(newValue === undefined ? optionsDefaults()[key] : newValue);
+  });
+}
+
 // --- a reusable "add/remove list" section (domains or words) -------------
 
 function renderList(listEl, items) {
@@ -111,8 +173,11 @@ function renderList(listEl, items) {
     const span = document.createElement("span");
     span.textContent = item;
     const btn = document.createElement("button");
+    btn.type = "button";
     btn.className = "remove";
     btn.textContent = "✕";
+    btn.title = `Remove ${item}`;
+    btn.setAttribute("aria-label", `Remove ${item}`);
     btn.dataset.item = item;
     li.append(span, btn);
     listEl.appendChild(li);
@@ -195,10 +260,33 @@ function downloadTextFile(filename, text) {
   URL.revokeObjectURL(url);
 }
 
-// gateAddAction / gateRemoveAction: when set, that mutation WEAKENS protection
-// (e.g. allowlisting a site, or un-blocking one) and must pass the Guardian PIN
-// gate. The opposite mutation strengthens protection and is always free. Mirrors
-// the "allow this site" gate on the blocked page (pages/blocked.js).
+// Names a change to several entries at once: "a, b and c", always in the same
+// order. A cool-off request is filed under that name, so it has to stand for
+// exactly these entries. Past ten the rest are counted, and a short code worked
+// out from the whole list keeps two long lists apart.
+const MAX_NAMED = 10;
+function nameAll(items) {
+  const all = [...new Set(items.map((item) => String(item).toLowerCase()))].sort();
+  if (all.length === 1) return all[0];
+  if (all.length <= MAX_NAMED) return `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}`;
+  let code = 0x811c9dc5;
+  for (const ch of all.join("\n")) code = Math.imul(code ^ ch.codePointAt(0), 0x01000193);
+  return `${all.slice(0, MAX_NAMED).join(", ")} and ${all.length - MAX_NAMED} more (list ${(code >>> 0).toString(16)})`;
+}
+
+// The block page asks in these same words (pages/blocked.js), so a cool-off
+// started there can be finished here, and the other way round.
+function allowAction(domains) {
+  return `Allow ${nameAll(domains)} and stop blocking ${domains.length === 1 ? "it" : "them"}`;
+}
+
+// gateAddAction(entries) / gateRemoveAction(entry): when set, that mutation
+// WEAKENS protection (e.g. allowlisting a site, or un-blocking one) and must
+// pass the Guardian gate under the name they return, which says what it is for:
+// a finished cool-off unlocks that and nothing else. The opposite mutation
+// strengthens protection and is always free. Mirrors the "allow this site" gate
+// on the blocked page (pages/blocked.js).
+// gateCritical: these are decisive changes, so the access code guards them too.
 // checkValue: a section whose entries are richer than one shape (the
 // blocked-sites list) supplies its own check, which returns the REASON a line
 // is refused rather than a single catch-all message — being told "invalid" when
@@ -209,15 +297,36 @@ function downloadTextFile(filename, text) {
 // tidy: how the saved list is de-duplicated and sorted. The default sorts the
 // whole list A-Z; the blocked list passes a note-aware sort, so a heading stays
 // above the entries it heads.
-function setupSection({ storageKey, inputId, addBtnId, listId, errorId, normalize, validate, invalidMsg, initialItems, gateAddAction, gateRemoveAction, allowRegex, checkValue, tidy, bulkHint }) {
+function setupSection({ storageKey, inputId, addBtnId, listId, errorId, normalize, validate, invalidMsg, initialItems, gateAddAction, gateRemoveAction, gateCritical, allowRegex, checkValue, tidy, bulkHint }) {
   const input = document.getElementById(inputId);
   const addBtn = document.getElementById(addBtnId);
   const listEl = document.getElementById(listId);
   const errorEl = document.getElementById(errorId);
   const tidyList = tidy || tidyEntryList;
+  const unlock = (action) => SieveGuardian.confirmUnlock(action, { critical: !!gateCritical });
+
+  // Draws the list unless it is already what's on the page: our own writes come
+  // back through followKey below, and redrawing then would drop the focus.
+  let shown = null;
+  function show(items) {
+    const list = Array.isArray(items) ? items : [];
+    const next = JSON.stringify(list);
+    if (next === shown) return;
+    shown = next;
+    renderList(listEl, list);
+  }
 
   async function refresh() {
-    renderList(listEl, await getList(storageKey));
+    show(await getList(storageKey));
+  }
+
+  // Which of these are not in the list yet. Only those would change anything.
+  async function notYetListed(entries) {
+    const seen = new Set((await getList(storageKey)).map((e) => String(e).toLowerCase()));
+    return entries.filter((e) => {
+      const key = String(e).toLowerCase();
+      return !seen.has(key) && !!seen.add(key);
+    });
   }
 
   // A /regex/ entry is checked by KeywordPattern rather than the section's own
@@ -231,38 +340,76 @@ function setupSection({ storageKey, inputId, addBtnId, listId, errorId, normaliz
     return validate(value) ? "" : invalidMsg;
   }
 
+  // Every change to the list: read it fresh, change it, save it, draw it.
+  // Resolves how many entries longer it got. One at a time, because two sites
+  // added in quick succession each read the list before the other was in it, and
+  // the second one saved took the first one out again.
+  let listChanges = Promise.resolve();
+  function changeList(edit) {
+    const run = listChanges.then(async () => {
+      const before = await getList(storageKey);
+      const after = edit(before);
+      if (after.length !== before.length) await setList(storageKey, after);
+      await refresh();
+      return after.length - before.length;
+    });
+    listChanges = run.catch(() => {});
+    return run;
+  }
+
   async function add() {
+    // Taken out of the box at once, so the next one can be typed while this is
+    // being saved: a browser busy with block rules takes seconds over that, and
+    // the two came out as one entry. Anything that stops it puts it back.
+    const typed = String(input.value || "");
+    input.value = "";
+    const giveBack = (why) => {
+      errorEl.textContent = why;
+      if (!input.value) input.value = typed;
+    };
     // Regex entries keep their case and slashes; normalize() is for literals.
-    const raw = String(input.value || "").trim();
+    const raw = typed.trim();
     const isRegex = allowRegex && typeof KeywordPattern !== "undefined" && KeywordPattern.isRegexEntry(raw);
-    const value = isRegex ? raw : normalize(input.value);
+    const value = isRegex ? raw : normalize(typed);
     const error = await checkEntry(value);
     if (error) {
-      errorEl.textContent = error;
+      giveBack(error);
       return;
     }
     errorEl.textContent = "";
     // Gate weakening adds (e.g. allowlisting a site) behind the PIN.
-    if (gateAddAction && !(await SieveGuardian.confirmUnlock(gateAddAction))) return;
+    if (gateAddAction && (await notYetListed([value])).length && !(await unlock(gateAddAction([value])))) {
+      giveBack("");
+      return;
+    }
     // tidyList so this route and "Add all" agree: case-insensitive
     // de-duplication (adding "Example.com" when "example.com" is already there
     // is not a new entry) and a locale A-Z sort rather than raw code points,
     // which put every capital ahead of every lowercase letter.
-    const list = await getList(storageKey);
-    const merged = tidyList(list.concat([value]));
-    if (merged.length !== list.length) {
-      await setList(storageKey, merged);
+    try {
+      await changeList((list) => tidyList(list.concat([value])));
+    } catch (err) {
+      console.error("[Sieve] could not save a list:", err);
+      giveBack(SWITCH_FAILED);
     }
-    input.value = "";
-    await refresh();
   }
 
   async function remove(item) {
     // Gate weakening removes (e.g. un-blocking a site) behind the PIN.
-    if (gateRemoveAction && !(await SieveGuardian.confirmUnlock(gateRemoveAction))) return;
-    const list = (await getList(storageKey)).filter((x) => x !== item);
-    await setList(storageKey, list);
-    await refresh();
+    if (gateRemoveAction && !(await unlock(gateRemoveAction(item)))) return;
+    const at = [...listEl.querySelectorAll(".remove")].findIndex((b) => b.dataset.item === item);
+    errorEl.textContent = "";
+    try {
+      await changeList((list) => list.filter((x) => x !== item));
+    } catch (err) {
+      console.error("[Sieve] could not save a list:", err);
+      errorEl.textContent = SWITCH_FAILED;
+      return;
+    }
+    // The button that was pressed is gone. Go on from the entry that took its
+    // place, or from the box when the list is empty.
+    const left = listEl.querySelectorAll(".remove");
+    (left[Math.min(Math.max(at, 0), left.length - 1)] || input).focus();
   }
 
   // Add many at once. Invalid lines are reported rather than silently dropped —
@@ -282,16 +429,13 @@ function setupSection({ storageKey, inputId, addBtnId, listId, errorId, normaliz
     if (accepted.length === 0) {
       return { added: 0, duplicates: 0, rejected };
     }
-    // One gate for the whole batch, not one prompt per entry.
-    if (gateAddAction && !(await SieveGuardian.confirmUnlock(gateAddAction))) {
+    // One gate for the whole batch, not one prompt per entry. It names the ones
+    // that are new.
+    const fresh = gateAddAction ? await notYetListed(accepted) : [];
+    if (fresh.length && !(await unlock(gateAddAction(fresh)))) {
       return { added: 0, duplicates: 0, rejected, cancelled: true };
     }
-    const existing = await getList(storageKey);
-    const before = existing.length;
-    const merged = tidyList(existing.concat(accepted));
-    await setList(storageKey, merged);
-    await refresh();
-    const added = merged.length - before;
+    const added = await changeList((list) => tidyList(list.concat(accepted)));
     return { added, duplicates: accepted.length - added, rejected };
   }
 
@@ -313,6 +457,7 @@ function setupSection({ storageKey, inputId, addBtnId, listId, errorId, normaliz
     // entry does, so the box says what it will accept rather than leaving the
     // user to discover it one rejected line at a time.
     textarea.placeholder = bulkHint || "One per line, or paste a whole list here";
+    textarea.setAttribute("aria-label", "Entries to add, one per line");
     // Tall enough to show the whole hint: a placeholder that lists the accepted
     // forms is no use if the box clips the last two of them.
     textarea.rows = Math.max(6, textarea.placeholder.split("\n").length);
@@ -343,6 +488,7 @@ function setupSection({ storageKey, inputId, addBtnId, listId, errorId, normaliz
 
     const status = document.createElement("p");
     status.className = "hint bulk-status";
+    status.setAttribute("role", "status");
     details.appendChild(status);
 
     addRow.parentNode.insertBefore(details, addRow.nextSibling);
@@ -353,7 +499,14 @@ function setupSection({ storageKey, inputId, addBtnId, listId, errorId, normaliz
         status.textContent = "Nothing to add — paste some entries first.";
         return;
       }
-      const result = await addMany(entries);
+      let result;
+      try {
+        result = await addMany(entries);
+      } catch (err) {
+        console.error("[Sieve] could not save a list:", err);
+        status.textContent = SWITCH_FAILED;
+        return;
+      }
       if (result.cancelled) {
         status.textContent = "Cancelled — nothing was added.";
         return;
@@ -422,18 +575,55 @@ function setupSection({ storageKey, inputId, addBtnId, listId, errorId, normaliz
 
   // Initial paint comes from the page's one batched snapshot — no extra storage
   // read here. The add/remove handlers still re-read (via refresh) on their own.
-  renderList(listEl, initialItems || []);
+  show(initialItems);
+  followKey(storageKey, show); // e.g. a site allowed from the block page
 }
 
 // --- single-value controls (radio group, checkbox) ----------------------
 
 function setupRadioGroup(name, storageKey, currentValue) {
   const radios = document.querySelectorAll(`input[name="${name}"]`);
+  const check = (value) => radios.forEach((radio) => (radio.checked = radio.value === value));
   radios.forEach((radio) => {
-    radio.checked = radio.value === currentValue;
     radio.addEventListener("change", () => {
       if (radio.checked) chrome.storage.local.set({ [storageKey]: radio.value });
     });
+  });
+  check(currentValue);
+  followKey(storageKey, check);
+}
+
+// A radio group that runs from weaker to stronger (`order`). Moving down it
+// weakens protection, so it goes through the lock under the name actionFor()
+// gives that level; moving up is free.
+function setupLadder(name, storageKey, order, currentValue, actionFor) {
+  const radios = document.querySelectorAll(`input[name="${name}"]`);
+  const known = (value) => (order.includes(value) ? value : optionsDefaults()[storageKey]);
+  let current = known(currentValue);
+
+  function check(value) {
+    radios.forEach((radio) => {
+      radio.checked = radio.value === value;
+    });
+  }
+
+  radios.forEach((radio) => {
+    radio.addEventListener("change", async () => {
+      if (!radio.checked) return;
+      const next = radio.value;
+      const weaker = order.indexOf(next) < order.indexOf(current);
+      if (weaker && !(await SieveGuardian.confirmUnlock(actionFor(next)))) {
+        check(current);
+        return;
+      }
+      current = next;
+      chrome.storage.local.set({ [storageKey]: next });
+    });
+  });
+  check(current);
+  followKey(storageKey, (value) => {
+    current = known(value);
+    check(current);
   });
 }
 
@@ -508,12 +698,76 @@ function setupChristmas(store) {
 // `actionName`, when given, marks this as a protection switch: turning it OFF
 // goes through the Guardian gate (asks for the PIN when one is set).
 function setupCheckbox(id, storageKey, currentValue, actionName) {
-  const el = document.getElementById(id);
-  el.checked = currentValue;
+  const save = (on) => chrome.storage.local.set({ [storageKey]: on });
+  wireSwitch(document.getElementById(id), storageKey, currentValue, actionName, save);
+}
+
+// Everything a switch does: show its state, ask the lock before going OFF, save,
+// go back and say so if saving fails, and follow the key when something else
+// changes it. `onShow` is for what hangs off the switch, such as the ones under it.
+function wireSwitch(el, storageKey, currentValue, actionName, save, onShow = () => {}) {
+  const show = (on) => {
+    el.checked = !!on;
+    onShow(!!on);
+  };
   el.addEventListener("change", async () => {
+    // Read before the lock asks: a change from elsewhere can move the switch
+    // while its dialog is open.
+    const on = el.checked;
     if (actionName && !(await SieveGuardian.gateToggleOff(el, actionName))) return;
-    chrome.storage.local.set({ [storageKey]: el.checked });
+    show(on);
+    if (!(await saveSwitch(el, on, save))) onShow(el.checked);
   });
+  show(currentValue);
+  followKey(storageKey, show);
+}
+
+const SWITCH_FAILED = "That didn't go through, so nothing changed. Try again.";
+
+// Save a switch's new state. If that fails, the switch goes back to where it
+// was and its row says so. Resolves whether it was saved.
+async function saveSwitch(el, on, save) {
+  showSwitchProblem(el, "");
+  try {
+    await save(on);
+    return true;
+  } catch (err) {
+    console.error("[Sieve] could not save a setting:", err);
+    if (el.checked === on) el.checked = !on;
+    showSwitchProblem(el, SWITCH_FAILED);
+    return false;
+  }
+}
+
+// One line under a switch's description; "" clears it.
+function showSwitchProblem(el, text) {
+  const row = el.closest(".switch-row");
+  const box = row && row.querySelector(".switch-label");
+  if (!box) return;
+  let note = box.querySelector(".error");
+  if (!note) {
+    if (!text) return;
+    note = svEl("span", "error");
+    note.setAttribute("role", "alert");
+    box.append(note);
+  }
+  note.textContent = text;
+}
+
+// Ask the service worker to switch a module on or off. It saves the setting
+// first and applies it second, so when it reports a failure the setting is put
+// back as well: what is saved, shown and enforced should be the same thing.
+async function setModuleState(key, enabled) {
+  let reply;
+  try {
+    reply = await chrome.runtime.sendMessage({ type: SET_MODULE_STATE, key, enabled });
+  } catch (err) {
+    reply = { error: String((err && err.message) || err) };
+  }
+  if (reply && reply.ok) return;
+  const stored = await chrome.storage.local.get(key);
+  if (stored[key] === enabled) await chrome.storage.local.set({ [key]: !enabled });
+  throw new Error(`${key}: ${(reply && reply.error) || "no answer from the service worker"}`);
 }
 
 // --- wire everything up ---------------------------------------------------
@@ -689,15 +943,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 });
 
-// Apply every control's state from the one batched snapshot, then wire its
-// change/onChanged listeners. Each helper reads only from `store` — no further
-// storage round-trips — so this runs synchronously except for the Doomscroll
-// site list, which comes from a small bundled JSON file.
-async function applyStoredSettings(store) {
-  // Each module's own on/off switch — until now only in the toolbar popup.
-  setupModuleMasters(store);
-
-  // Bad Language Filter
+function setupBadLanguage(store) {
   setupRadioGroup("replacementStyle", "replacementStyle", store.replacementStyle);
   setupCheckbox("family-safe", "familySafe", store.familySafe, "Turn off Family-Safe mode");
   setupSection({
@@ -713,14 +959,12 @@ async function applyStoredSettings(store) {
     // Word lists accept /regex/ entries; the site lists cannot, because their
     // blocking runs through declarativeNetRequest.
     allowRegex: true,
+    gateRemoveAction: (word) => `Stop masking “${word}”`,
   });
+}
 
-  // Gambling Blocker — second, opt-in (default OFF) sub-toggle. Writes
-  // predictionMarketEnabled; the service worker watches that key. Turning it OFF
-  // weakens protection, so it goes through the Guardian PIN gate.
-  setupCheckbox("prediction-market-toggle", "predictionMarketEnabled", store.predictionMarketEnabled, "Turn off Prediction-markets blocking");
-
-  // Global "Blocked sites" + "Allowlist" — both apply to EVERY blocker.
+// Global "Blocked sites" + "Allowlist" — both apply to EVERY blocker.
+function setupBlockedSites(store) {
   setupSection({
     storageKey: "customBlocks",
     inputId: "block-input",
@@ -745,8 +989,12 @@ async function applyStoredSettings(store) {
       "# a note, ignored when matching",
     initialItems: store.customBlocks,
     // Un-blocking a site weakens protection → gate. Adding a block strengthens it.
-    gateRemoveAction: "Remove a site from your Blocked list",
+    gateRemoveAction: (entry) => `Remove ${entry} from your Blocked list`,
+    gateCritical: true,
   });
+}
+
+function setupAllowlist(store) {
   setupSection({
     storageKey: "allowlist",
     inputId: "allow-input",
@@ -758,60 +1006,90 @@ async function applyStoredSettings(store) {
     invalidMsg: "Please enter a valid domain (e.g. example.com).",
     initialItems: store.allowlist,
     // Allowlisting a site bypasses every blocker → weakens protection → gate.
-    gateAddAction: "Allow a site (this bypasses all blockers)",
+    gateAddAction: allowAction,
+    gateCritical: true,
   });
+}
+
+// Apply every control's state from the one batched snapshot, then wire its
+// change/onChanged listeners. Each helper reads only from `store` — no further
+// storage round-trips — so this runs synchronously except for the Doomscroll
+// site list, which comes from a small bundled JSON file.
+async function applyStoredSettings(store) {
+  // Each part on its own. A value in storage that one of them cannot read used
+  // to stop everything after it, and that included the locks: Guardian, the
+  // cool-off and the Seal sat there unwired.
+  const part = async (setup, ...args) => {
+    try {
+      await setup(...args);
+    } catch (err) {
+      console.error(`[Sieve] options: ${setup.name} failed.`, err);
+    }
+  };
+
+  // Each module's own on/off switch — until now only in the toolbar popup.
+  part(setupModuleMasters, store);
+  part(setupBadLanguage, store);
+
+  // Gambling Blocker — second, opt-in (default OFF) sub-toggle. Writes
+  // predictionMarketEnabled; the service worker watches that key. Turning it OFF
+  // weakens protection, so it goes through the Guardian PIN gate.
+  part(setupCheckbox, "prediction-market-toggle", "predictionMarketEnabled", store.predictionMarketEnabled, "Turn off Prediction-markets blocking");
+
+  part(setupBlockedSites, store);
+  part(setupAllowlist, store);
 
   // Remaining sections all read from the snapshot only, so they apply state
   // synchronously too (each still wires its own change/onChanged listeners).
-  setupFinancialProtection(store); // Phase 5 — scam + trading + mlm opt-in toggles
-  setupSafetyShield(store);        // piracy + malware/phishing + … opt-in toggles
-  setupGameBlocker(store);         // game portals/stores/platforms/streaming toggles
-  setupAiBlocker(store);           // AI chatbots / writing & homework / companions toggles
-  setupAdTrackerBlocker(store);    // Ads (BETA) — bundled ad-network tier + page clean-up
+  part(setupFinancialProtection, store); // Phase 5 — scam + trading + mlm opt-in toggles
+  part(setupSafetyShield, store);        // piracy + malware/phishing + … opt-in toggles
+  part(setupGameBlocker, store);         // game portals/stores/platforms/streaming toggles
+  part(setupAiBlocker, store);           // AI chatbots / writing & homework / companions toggles
+  part(setupAdTrackerBlocker, store);    // Ads (BETA) — bundled ad-network tier + page clean-up
 
   // URL Shortener Resolver — advanced setting, default ON. Turning it OFF
   // weakens protection, so it goes through the Guardian PIN gate like other
   // protection toggles.
-  setupCheckbox("url-shortener-resolver-toggle", "urlShortenerResolverEnabled", store.urlShortenerResolverEnabled, "Turn off URL Shortener Resolver");
-  setupAppearance(store);          // light / dark / match the system
-  setupChristmas(store);           // snow and lights, 1 December to 1 January
+  part(setupCheckbox, "url-shortener-resolver-toggle", "urlShortenerResolverEnabled", store.urlShortenerResolverEnabled, "Turn off URL Shortener Resolver");
+  part(setupAppearance, store);          // light / dark / match the system
+  part(setupChristmas, store);           // snow and lights, 1 December to 1 January
 
-  setupSearchFilter(store);        // hide / colour-code search results
-  setupWhatsNew(store);            // release notes bundled with the extension
-  setupSiteCleanup(store);         // per-site page cleanup (YouTube)
-  setupToxicHider(store);          // Module 4A
-  setupGuardian(store);            // self-lock PIN status panel
-  setupAccessCode();               // optional second layer over that PIN
-  setupCooloff(store);             // a wait before any weakening change unlocks
-  setupSeal(store);                // lock protection until a date (free)
-  setupPro(store);                 // Sieve Pro: licence, urge screen, streaks
-  setupDarkPatterns(store);        // Module 3A — relocated from the popup
-  setupToxicSites(store);          // per-site toggles — relocated from the popup
+  part(setupSearchFilter, store);        // hide / colour-code search results
+  part(setupWhatsNew, store);            // release notes bundled with the extension
+  part(setupSiteCleanup, store);         // per-site page cleanup (YouTube)
+  part(setupToxicHider, store);          // Module 4A
+  part(setupGuardian, store);            // self-lock PIN status panel
+  part(setupAccessCode);                 // optional second layer over that PIN
+  part(setupCooloff, store);             // a wait before any weakening change unlocks
+  part(setupSeal, store);                // lock protection until a date (free)
+  part(setupPro, store);                 // Sieve Pro: licence, urge screen, streaks
+  part(setupDarkPatterns, store);        // Module 3A — relocated from the popup
+  part(setupToxicSites, store);          // per-site toggles — relocated from the popup
 
   // The maker's Christmas note above it, until New Year's Day; after setupPro,
   // which decides whether there is a Supporter page to point at.
-  setupHoliday();
+  part(setupHoliday);
 
   // Warden — the pine band at the top of the Overview, and its Product Hunt row.
-  setupWarden(store);
-  setupWardenLaunch();
+  part(setupWarden, store);
+  part(setupWardenLaunch);
 
   // On X — the maker's social account, under Warden.
-  setupXNote(store);
+  part(setupXNote, store);
 
   // Protection Dashboard — today / week stats from the shared stats store.
-  await setupDashboard(store);
+  await part(setupDashboard, store);
 
   // Usage Insights — the screen-time report. Its chart drawing lives in its own
   // module, loaded on demand like the shared stats store above.
-  await setupUsageSection(store);
+  await part(setupUsageSection, store);
 
   // Doomscroll needs the bundled site list (a fast, local fetch).
-  await setupDoomscroll(store);
+  await part(setupDoomscroll, store);
 
   // Announcement — the sidebar note, fetched from the repo over the network.
   // Fire-and-forget so a slow/failed fetch never delays revealing the page.
-  setupAnnouncement();
+  part(setupAnnouncement);
 }
 
 // ===========================================================================
@@ -922,6 +1200,13 @@ function setupNav() {
   document.addEventListener("click", (e) => {
     const a = e.target.closest && e.target.closest('a[href^="#"]');
     if (!a) return;
+    // "Skip to settings" is about focus, not a place: #main holds every section,
+    // so routing it opened the first one, whichever you were reading.
+    if (a.hash === "#main") {
+      e.preventDefault();
+      main.focus();
+      return;
+    }
     linkFrom = a.closest(".section"); // null for the sidebar, which stays put
     if (a.getAttribute("href") !== location.hash || !location.hash) return;
     e.preventDefault();
@@ -1008,24 +1293,11 @@ const MODULE_MASTERS = [
 ];
 
 function setupModuleMasters(store) {
-  const byKey = {};
   for (const m of MODULE_MASTERS) {
     const el = document.getElementById(m.id);
     if (!el) continue;
-    byKey[m.key] = el;
-    el.checked = !!store[m.key];
-    el.addEventListener("change", async () => {
-      if (!(await SieveGuardian.gateToggleOff(el, `Turn off ${m.name}`))) return;
-      chrome.runtime.sendMessage({ type: SET_MODULE_STATE, key: m.key, enabled: el.checked });
-    });
+    wireSwitch(el, m.key, store[m.key], `Turn off ${m.name}`, (on) => setModuleState(m.key, on));
   }
-  // The popup can change these while this page is open.
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local") return;
-    for (const key of Object.keys(byKey)) {
-      if (changes[key]) byKey[key].checked = !!changes[key].newValue;
-    }
-  });
 }
 
 // ===========================================================================
@@ -1247,21 +1519,21 @@ function scRow(label, desc, find) {
 }
 
 function setupSiteCleanup(store) {
-  // The whole nested key, so writing one site never drops another one's settings.
-  const all = store.siteCleanup && typeof store.siteCleanup === "object" ? { ...store.siteCleanup } : {};
+  const all = store.siteCleanup || {};
 
   for (const site of SITE_CLEANUP_SITES) {
     const host = document.getElementById(`sc-${site.id}-body`);
     if (!host) continue;
 
     host.textContent = ""; // re-rendering replaces the rows, never doubles them
-    const settings = { ...(all[site.id] || {}) };
+    let settings = all[site.id] || {};
     const subs = []; // { key, label, input, group }
 
-    function persist() {
-      all[site.id] = settings;
-      chrome.storage.local.set({ siteCleanup: all });
-    }
+    // One setting of one site; everything else in the key stays as it is stored.
+    const persist = (key) => (on) =>
+      updateStored("siteCleanup", (sites) => {
+        sites[site.id] = { ...sites[site.id], [key]: on };
+      });
 
     // Master switch.
     const masterField = svEl("div", "field");
@@ -1269,7 +1541,6 @@ function setupSiteCleanup(store) {
     master.row.classList.add("is-master");
     masterField.append(master.row);
     host.append(masterField);
-    master.input.checked = !!settings.enabled;
 
     // Grouped sub-switches.
     for (const group of site.groups) {
@@ -1277,7 +1548,6 @@ function setupSiteCleanup(store) {
       field.append(svEl("h3", "field-title", group.title));
       for (const item of group.items) {
         const { row, input } = scRow(item.label, item.desc, item.find);
-        input.checked = !!settings[item.key];
         field.append(row);
         subs.push({ ...item, input, group: field });
       }
@@ -1286,32 +1556,34 @@ function setupSiteCleanup(store) {
 
     // Sub-switches only mean anything while the master is on. Hiding a thumbnail
     // outright also makes blurring it moot, so that pair is mutually exclusive.
-    function refreshEnabled() {
-      const on = master.input.checked;
+    function show() {
+      const on = !!settings.enabled;
+      master.input.checked = on;
       for (const s of subs) {
+        s.input.checked = !!settings[s.key];
         const shadowed = !!s.shadowedBy && !!settings[s.shadowedBy];
         s.input.disabled = !on || shadowed;
         s.group.classList.toggle("is-off", !on);
       }
     }
 
-    master.input.addEventListener("change", async () => {
-      if (!(await SieveGuardian.gateToggleOff(master.input, `Turn off ${site.name} cleanup`))) return;
-      settings.enabled = master.input.checked;
-      refreshEnabled();
-      persist();
-    });
-
-    for (const s of subs) {
-      s.input.addEventListener("change", async () => {
-        if (!(await SieveGuardian.gateToggleOff(s.input, `Turn off “${s.label}” on ${site.name}`))) return;
-        settings[s.key] = s.input.checked;
-        refreshEnabled();
-        persist();
+    function wire(input, key, action) {
+      input.addEventListener("change", async () => {
+        const on = input.checked;
+        if (!(await SieveGuardian.gateToggleOff(input, action))) return;
+        const saved = await saveSwitch(input, on, persist(key));
+        if (saved) settings = { ...settings, [key]: on };
+        show();
       });
     }
+    wire(master.input, "enabled", `Turn off ${site.name} cleanup`);
+    for (const s of subs) wire(s.input, s.key, `Turn off “${s.label}” on ${site.name}`);
 
-    refreshEnabled();
+    show();
+    followKey("siteCleanup", (sites) => {
+      settings = (sites && sites[site.id]) || {};
+      show();
+    });
   }
 }
 
@@ -1320,7 +1592,13 @@ function setupSiteCleanup(store) {
 // ===========================================================================
 
 function setupToxicHider(store) {
-  setupRadioGroup("toxicSensitivity", "toxicSensitivity", store.toxicSensitivity);
+  setupLadder(
+    "toxicSensitivity",
+    "toxicSensitivity",
+    ["light", "moderate", "strict"],
+    store.toxicSensitivity,
+    (level) => `Set toxic comment hiding to ${level[0].toUpperCase()}${level.slice(1)}`
+  );
   setupSection({
     storageKey: "toxicCustomWords",
     inputId: "toxic-word-input",
@@ -1335,6 +1613,7 @@ function setupToxicHider(store) {
     invalidMsg: "Enter a word or phrase (letters, spaces, ' or -), or a pattern like /w[o0]rd/.",
     initialItems: store.toxicCustomWords,
     allowRegex: true,
+    gateRemoveAction: (word) => `Stop hiding comments with “${word}”`,
   });
   setupToxicModel(store);
 }
@@ -1350,6 +1629,24 @@ async function setupToxicModel(store) {
   if (typeof SieveModelCache === "undefined" || !self.caches) {
     toggle.disabled = true;
     statusEl.textContent = "Smart detection unavailable in this browser.";
+    return;
+  }
+
+  // Firefox has no offscreen documents, which is where the model runs, so there
+  // it was 55 MB downloaded for a switch that said on and did nothing. A model
+  // fetched before this was fixed can still be removed.
+  if (IS_FIREFOX) {
+    toggle.checked = false;
+    toggle.disabled = true;
+    statusEl.textContent = "Not available in Firefox. The word list still works.";
+    if (store.toxicModelEnabled) await chrome.storage.local.set({ toxicModelEnabled: false });
+    const leftover = document.getElementById("toxic-model-remove");
+    leftover.hidden = !store.toxicModelReady;
+    leftover.addEventListener("click", async () => {
+      await SieveModelCache.clear();
+      await chrome.storage.local.set({ toxicModelReady: false });
+      leftover.hidden = true;
+    });
     return;
   }
 
@@ -1490,13 +1787,16 @@ async function setupToxicModel(store) {
     if (busy) return;
     // Removing the model turns smart detection off + deletes the download — the
     // same weakening the toggle-off gates, so it needs the PIN too.
-    if (!(await SieveGuardian.confirmUnlock("Remove smart toxic detection"))) return;
+    if (!(await SieveGuardian.confirmUnlock("Remove smart toxic detection", { critical: true }))) return;
     await SieveModelCache.clear();
     await chrome.storage.local.set({ toxicModelEnabled: false, toxicModelReady: false });
     await render();
   });
 
   await render(store);
+  followKey("toxicModelEnabled", (on) => {
+    if (!busy && !!on !== toggle.checked) render();
+  });
 }
 
 // ===========================================================================
@@ -1741,17 +2041,28 @@ function setupAdTrackerBlocker(store) {
   // a switch that rounds up. The first time it is touched they are all written
   // together and the split state is gone.
   if (master) {
-    master.checked = ADBLOCK_KEYS.some((k) => store[k]);
+    const keys = {};
+    const show = () => {
+      master.checked = ADBLOCK_KEYS.some((k) => keys[k]);
+    };
+    for (const k of ADBLOCK_KEYS) {
+      keys[k] = !!store[k];
+      followKey(k, (on) => {
+        keys[k] = !!on;
+        show();
+      });
+    }
+    show();
     master.addEventListener("change", async () => {
+      const on = master.checked;
       // Turning it OFF weakens protection the user set for themselves, so it
       // goes through the Guardian PIN gate like every other protection toggle.
       // gateToggleOff waves through the ON direction itself, and reverts the
       // checkbox for us when the PIN is refused.
       if (!(await SieveGuardian.gateToggleOff(master, "Turn off ad blocking"))) return;
-      const on = master.checked;
       const patch = {};
       for (const k of ADBLOCK_KEYS) patch[k] = on;
-      chrome.storage.local.set(patch);
+      await saveSwitch(master, on, () => chrome.storage.local.set(patch));
     });
   }
 
@@ -1821,7 +2132,9 @@ function showYouTubeFallback(fb) {
 const MIN_LOCK_LENGTH = 4;
 
 function isValidPin(pin) {
-  return typeof pin === "string" && pin.length >= MIN_LOCK_LENGTH;
+  // Counted without the spaces around it, because that is how it is kept: four
+  // spaces used to pass here and set a PIN that an empty box opened.
+  return typeof pin === "string" && pin.trim().length >= MIN_LOCK_LENGTH;
 }
 
 // Access code settings. Only shown while a PIN is set, because the code is a
@@ -1887,7 +2200,7 @@ async function setupAccessCode() {
     const next = AC.normalizeConfig({ length: Number(lengthEl.value) }).length;
     // A shorter code is a weaker deterrent, so shortening is gated.
     if (config.enabled && next < config.length) {
-      const ok = await SieveGuardian.confirmUnlock("Shorten the access code", { critical: true });
+      const ok = await SieveGuardian.confirmUnlock(`Shorten the access code to ${next} characters`, { critical: true });
       if (!ok) {
         lengthEl.value = String(config.length);
         return;
@@ -1948,13 +2261,18 @@ async function setupGuardian(store) {
       setupError.textContent = "PINs don't match.";
       return;
     }
-    await SieveGuardian.setPin(newPin.value);
+    if ((await SieveGuardian.setPin(newPin.value)) === false) {
+      // Set somewhere else while this form was open. Only its owner may change it.
+      await render();
+      manageError.textContent = "A PIN is already set. To change it, type the current one first.";
+      return;
+    }
     await render();
   });
 
   updateBtn.addEventListener("click", async () => {
     if (!(await SieveGuardian.verify(currentPin.value))) {
-      manageError.textContent = "Current PIN is incorrect.";
+      manageError.textContent = await SieveGuardian.refusal();
       return;
     }
     if (!isValidPin(changePin.value)) {
@@ -1965,25 +2283,33 @@ async function setupGuardian(store) {
       manageError.textContent = "New PINs don't match.";
       return;
     }
-    await SieveGuardian.setPin(changePin.value);
+    if ((await SieveGuardian.setPin(changePin.value, currentPin.value)) === false) {
+      manageError.textContent = await SieveGuardian.refusal();
+      return;
+    }
     await render();
   });
 
   disableBtn.addEventListener("click", async () => {
-    // PIN first, then the cool-off: a wrong PIN should not start a wait.
+    // PIN first, then the access code, then the cool-off: neither a wrong PIN
+    // nor a wrong code should start a wait.
     if (!(await SieveGuardian.verify(currentPin.value))) {
-      manageError.textContent = "Current PIN is incorrect.";
+      manageError.textContent = await SieveGuardian.refusal();
       return;
     }
+    if (!(await SieveGuardian.requireAccessCode("Remove your PIN", { critical: true }))) return;
     if (!(await SieveGuardian.requireCooloff("Remove your PIN"))) return;
     if (!(await SieveGuardian.clearPin(currentPin.value))) {
-      manageError.textContent = "Current PIN is incorrect.";
+      manageError.textContent = await SieveGuardian.refusal();
       return;
     }
     await render();
   });
 
   await render(store);
+  // Set, changed or removed in another tab: a form still offering "Set a PIN"
+  // over one that exists is how it used to get replaced.
+  followKey("guardianPinHash", () => render());
 }
 
 // Cool-off settings: the wait itself, and the changes currently asked for.
@@ -2057,7 +2383,7 @@ function setupCooloff(store) {
       // Put the select back first: the gate may show the wait dialog, and the
       // page should not claim a change that has not happened.
       delayEl.value = String(config.hours);
-      const action = next === 0 ? "Turn off the cool-off" : "Shorten the cool-off";
+      const action = next === 0 ? "Turn off the cool-off" : `Shorten the cool-off to a ${CO.delayLabel(next)} wait`;
       if (!(await SieveGuardian.confirmUnlock(action, { critical: true }))) return;
     }
     await CO.setConfig({ hours: next });
@@ -2663,7 +2989,7 @@ function dsLimitField(unitText, value, accessibleName) {
 
 // Build one site's row: enable checkbox, today's time, and the two limits.
 // Custom (user-added) sites also get a remove button; built-in ones don't.
-function dsRenderSite(site, settings, minutesToday, allSettings, onRemove) {
+function dsRenderSite(site, settings, minutesToday, onRemove) {
   const row = dsEl("div", "ds-site");
 
   const head = dsEl("div", "ds-site-head");
@@ -2693,38 +3019,54 @@ function dsRenderSite(site, settings, minutesToday, allSettings, onRemove) {
   // (0 = "limit off"; a larger number = more lenient — see content/doomscroll.js.)
   let lastLimit = dsClampInt(time.input.value);
 
-  function persist() {
-    allSettings[site.id] = {
-      enabled: toggle.checked,
-      timeLimitMinutes: dsClampInt(time.input.value),
-    };
-    chrome.storage.local.set({ doomscrollSites: allSettings });
+  // This site's entry only, and only what changed in it.
+  function persist(changed) {
+    return updateStored("doomscrollSites", (sites) => {
+      sites[site.id] = { ...DS_SITE_DEFAULTS, ...sites[site.id], ...changed };
+    });
   }
   function applyDim() {
     row.classList.toggle("is-off", !toggle.checked);
     time.input.disabled = !toggle.checked;
   }
 
+  const offAction = `Turn off Doomscroll limits on ${site.name}`;
   toggle.addEventListener("change", async () => {
+    const on = toggle.checked;
     // Turning a site's limit off weakens protection — gate it behind the PIN.
-    if (!(await SieveGuardian.gateToggleOff(toggle, `Turn off Doomscroll limits on ${site.name}`)))
-      return;
-    persist();
+    if (!(await SieveGuardian.gateToggleOff(toggle, offAction))) return;
+    toggle.checked = on;
+    applyDim();
+    await saveSwitch(toggle, on, (enabled) => persist({ enabled }));
     applyDim();
   });
   time.input.addEventListener("change", async () => {
     const next = dsClampInt(time.input.value);
     // Weakening = turning the limit off (→0) or raising it. Strengthening is free.
+    // No limit at all is the same change as the switch above, so it goes by the
+    // same name; a raise is named with the new limit, and unlocks that one only.
     const weakens = next === 0 ? lastLimit !== 0 : lastLimit !== 0 && next > lastLimit;
-    if (weakens && !(await SieveGuardian.confirmUnlock(`Raise the Doomscroll limit on ${site.name}`))) {
+    const action = next === 0 ? offAction : `Raise the Doomscroll limit on ${site.name} to ${next} minutes a day`;
+    if (weakens && !(await SieveGuardian.confirmUnlock(action, { critical: next === 0 }))) {
       time.input.value = String(lastLimit); // revert (programmatic set won't re-fire change)
       return;
     }
     lastLimit = next;
-    persist();
+    time.input.value = String(next);
+    persist({ timeLimitMinutes: next });
   });
   applyDim();
-  return row;
+
+  // The same settings, changed in another tab. Updated in place, so the row
+  // someone is tabbing through stays; a number half typed here is left alone.
+  function show(latest) {
+    toggle.checked = !!latest.enabled;
+    const untouched = dsClampInt(time.input.value) === lastLimit;
+    lastLimit = dsClampInt(latest.timeLimitMinutes);
+    if (untouched) time.input.value = String(lastLimit);
+    applyDim();
+  }
+  return { row, show };
 }
 
 // Today's total may be stored as { minutes, px } or, in older data, a number.
@@ -2733,19 +3075,15 @@ function dsMinutesToday(stats, siteId, today) {
   return entry && typeof entry === "object" ? entry.minutes || 0 : entry || 0;
 }
 
-// Drop everything a removed custom site left behind: its limit, its history and
-// any "stopped for today" flag. Otherwise re-adding the same domain later would
+// Drop everything a removed custom site left behind: its limit, its history, any
+// break taken from it and any "stopped for today" flag. Otherwise re-adding the same domain later would
 // silently resurrect an old limit the user has long forgotten setting.
 async function dsForgetSite(siteId) {
-  const stored = await chrome.storage.local.get({
-    doomscrollSites: {},
-    doomscrollStats: {},
-    doomscrollStoppedDates: {},
-  });
-  delete stored.doomscrollSites[siteId];
-  delete stored.doomscrollStats[siteId];
-  delete stored.doomscrollStoppedDates[siteId];
-  await chrome.storage.local.set(stored);
+  for (const key of ["doomscrollSites", "doomscrollStats", "doomscrollStoppedDates", "doomscrollBreaks"]) {
+    await updateStored(key, (sites) => {
+      delete sites[siteId];
+    });
+  }
 }
 
 // Load the tracked sites — built-in plus the user's own — render a row each,
@@ -2761,7 +3099,8 @@ async function setupDoomscroll(store) {
   const builtin = await SieveDoomscrollSites.loadBuiltin();
 
   // Per-site settings and today's stats come from the page's batched snapshot.
-  const allSettings = store.doomscrollSites;
+  let allSettings = store.doomscrollSites || {};
+  const rows = new Map(); // site id -> its row's show()
   const stats = store.doomscrollStats;
   const today = dsTodayStr();
 
@@ -2771,31 +3110,32 @@ async function setupDoomscroll(store) {
 
   async function remove(site) {
     // Un-tracking a site removes a limit → weakens protection → gate it.
-    if (!(await SieveGuardian.confirmUnlock(`Stop tracking ${site.name}`))) return;
-    customDomains = customDomains.filter(
+    if (!(await SieveGuardian.confirmUnlock(`Stop tracking ${site.name}`, { critical: true }))) return;
+    customDomains = (await getList("doomscrollCustomSites")).filter(
       (d) => SieveDoomscrollSites.CUSTOM_PREFIX + d !== site.id
     );
     await chrome.storage.local.set({ doomscrollCustomSites: customDomains });
     await dsForgetSite(site.id);
-    delete allSettings[site.id];
     delete stats[site.id];
     render();
+    input.focus(); // the button that was pressed is gone
   }
 
   function render() {
     const custom = customDomains.map(SieveDoomscrollSites.customConfig);
     list.textContent = "";
-    for (const site of builtin) {
-      const settings = { ...DS_SITE_DEFAULTS, ...(allSettings[site.id] || {}) };
+    rows.clear();
+    const addRow = (site, onRemove) => {
       const minutes = dsMinutesToday(stats, site.id, today);
-      list.append(dsRenderSite(site, settings, Math.round(minutes), allSettings));
-    }
-    for (const site of custom) {
-      const settings = { ...DS_SITE_DEFAULTS, ...(allSettings[site.id] || {}) };
-      const minutes = dsMinutesToday(stats, site.id, today);
-      list.append(dsRenderSite(site, settings, Math.round(minutes), allSettings, remove));
-    }
+      const { row, show } = dsRenderSite(site, settingsOf(site.id), Math.round(minutes), onRemove);
+      rows.set(site.id, show);
+      list.append(row);
+    };
+    for (const site of builtin) addRow(site);
+    for (const site of custom) addRow(site, remove);
   }
+
+  const settingsOf = (id) => ({ ...DS_SITE_DEFAULTS, ...allSettings[id] });
 
   function add() {
     const domain = normalizeDomain(input.value || "");
@@ -2835,6 +3175,10 @@ async function setupDoomscroll(store) {
     customDomains = changes.doomscrollCustomSites.newValue || [];
     render();
   });
+  followKey("doomscrollSites", (sites) => {
+    allSettings = sites || {};
+    for (const [id, show] of rows) show(settingsOf(id));
+  });
 
   render();
   setupDsCountdown(store);
@@ -2850,18 +3194,24 @@ function setupDsCountdown(store) {
   const size = document.getElementById("ds-countdown-size");
   if (!toggle || !optionsEl || !corner || !size) return;
 
-  toggle.checked = store.doomscrollCountdown !== false;
-  corner.value = store.doomscrollCountdownCorner;
-  size.value = store.doomscrollCountdownSize;
   // Corner and size show only while it is on, rather than sitting there greyed out.
-  optionsEl.hidden = !toggle.checked;
-
-  toggle.addEventListener("change", () => {
-    optionsEl.hidden = !toggle.checked;
-    chrome.storage.local.set({ doomscrollCountdown: toggle.checked });
-  });
-  corner.addEventListener("change", () => chrome.storage.local.set({ doomscrollCountdownCorner: corner.value }));
-  size.addEventListener("change", () => chrome.storage.local.set({ doomscrollCountdownSize: size.value }));
+  wireSwitch(
+    toggle,
+    "doomscrollCountdown",
+    store.doomscrollCountdown !== false,
+    "",
+    (on) => chrome.storage.local.set({ doomscrollCountdown: on }),
+    (on) => {
+      optionsEl.hidden = !on;
+    }
+  );
+  for (const [select, key] of [[corner, "doomscrollCountdownCorner"], [size, "doomscrollCountdownSize"]]) {
+    select.value = store[key];
+    select.addEventListener("change", () => chrome.storage.local.set({ [key]: select.value }));
+    followKey(key, (value) => {
+      select.value = value;
+    });
+  }
 }
 
 // ===========================================================================
@@ -2970,24 +3320,15 @@ function setupSearchFilter(store) {
 
   // --- master switches ----------------------------------------------------
 
-  master.checked = store.searchFilterEnabled;
-  hideBlocked.checked = store.searchFilterHideBlocked;
-  hideCount.checked = store.searchFilterHideCount;
-
-  master.addEventListener("change", async () => {
-    if (!(await SieveGuardian.gateToggleOff(master, "Turn off the Search Result Filter"))) return;
-    chrome.runtime.sendMessage({ type: SET_MODULE_STATE, key: "searchFilterEnabled", enabled: master.checked });
-  });
-  hideBlocked.addEventListener("change", async () => {
-    if (!(await SieveGuardian.gateToggleOff(hideBlocked, "Show blocked sites in search results again"))) return;
-    chrome.runtime.sendMessage({ type: SET_MODULE_STATE, key: "searchFilterHideBlocked", enabled: hideBlocked.checked });
-  });
   // Hiding the count takes away the way back to a hidden result, so it is the
   // stronger setting: on is free, and bringing the count back asks for the lock.
-  hideCount.addEventListener("change", async () => {
-    if (!(await SieveGuardian.gateToggleOff(hideCount, "Show the count of hidden results again"))) return;
-    chrome.runtime.sendMessage({ type: SET_MODULE_STATE, key: "searchFilterHideCount", enabled: hideCount.checked });
-  });
+  for (const [el, key, action] of [
+    [master, "searchFilterEnabled", "Turn off the Search Result Filter"],
+    [hideBlocked, "searchFilterHideBlocked", "Show blocked sites in search results again"],
+    [hideCount, "searchFilterHideCount", "Show the count of hidden results again"],
+  ]) {
+    wireSwitch(el, key, store[key], action, (on) => setModuleState(key, on));
+  }
 
   // --- palette ------------------------------------------------------------
 
@@ -3241,7 +3582,7 @@ function setupSearchFilter(store) {
       remove.title = `Unsubscribe from ${sub.name}`;
       remove.setAttribute("aria-label", `Unsubscribe from ${sub.name}`);
       remove.addEventListener("click", async () => {
-        if (!(await SieveGuardian.confirmUnlock(`Unsubscribe from ${sub.name}`))) return;
+        if (!(await SieveGuardian.confirmUnlock(`Unsubscribe from ${sub.name}`, { critical: true }))) return;
         askSubs({ action: "remove", id: sub.id });
       });
 
@@ -3295,9 +3636,6 @@ function setupSearchFilter(store) {
       rules = changes.searchFilterRules.newValue || [];
       renderRules();
     }
-    if (changes.searchFilterEnabled) master.checked = !!changes.searchFilterEnabled.newValue;
-    if (changes.searchFilterHideBlocked) hideBlocked.checked = !!changes.searchFilterHideBlocked.newValue;
-    if (changes.searchFilterHideCount) hideCount.checked = !!changes.searchFilterHideCount.newValue;
   });
 
   // A first run has no stored palette; persist the default so the content
@@ -3338,22 +3676,16 @@ function setupDarkPatterns(store) {
     for (const s of subs) if (s.el) s.el.disabled = disabled;
   }
 
-  master.checked = store.darkPatternsEnabled;
-  setSubsDisabled(!master.checked);
-  for (const s of subs) if (s.el) s.el.checked = store[s.key];
-
-  master.addEventListener("change", async () => {
-    if (!(await SieveGuardian.gateToggleOff(master, "Turn off the Dark Pattern Blocker"))) return;
-    setSubsDisabled(!master.checked);
-    chrome.runtime.sendMessage({ type: SET_MODULE_STATE, key: "darkPatternsEnabled", enabled: master.checked });
-  });
-
+  wireSwitch(
+    master,
+    "darkPatternsEnabled",
+    store.darkPatternsEnabled,
+    "Turn off the Dark Pattern Blocker",
+    (on) => setModuleState("darkPatternsEnabled", on),
+    (on) => setSubsDisabled(!on)
+  );
   for (const s of subs) {
-    if (!s.el) continue;
-    s.el.addEventListener("change", async () => {
-      if (!(await SieveGuardian.gateToggleOff(s.el, `Turn off ${s.name}`))) return;
-      chrome.runtime.sendMessage({ type: SET_MODULE_STATE, key: s.key, enabled: s.el.checked });
-    });
+    if (s.el) wireSwitch(s.el, s.key, store[s.key], `Turn off ${s.name}`, (on) => setModuleState(s.key, on));
   }
 
   setupTellsStrictness(store);
@@ -3393,36 +3725,13 @@ function setupDarkPatterns(store) {
 const TELLS_STRICTNESS_ORDER = ["gentle", "balanced", "firm"];
 
 function setupTellsStrictness(store) {
-  const radios = document.querySelectorAll('input[name="tellsStrictness"]');
-  if (radios.length === 0) return;
-  let current = TELLS_STRICTNESS_ORDER.includes(store.tellsStrictness) ? store.tellsStrictness : "balanced";
-
-  function check(value) {
-    radios.forEach((radio) => {
-      radio.checked = radio.value === value;
-    });
-  }
-
-  radios.forEach((radio) => {
-    radio.addEventListener("change", async () => {
-      if (!radio.checked) return;
-      const next = radio.value;
-      const gentler = TELLS_STRICTNESS_ORDER.indexOf(next) < TELLS_STRICTNESS_ORDER.indexOf(current);
-      if (gentler && !(await SieveGuardian.confirmUnlock("Make the Dark Pattern Blocker gentler"))) {
-        check(current);
-        return;
-      }
-      current = next;
-      chrome.storage.local.set({ tellsStrictness: next });
-    });
-  });
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.tellsStrictness && TELLS_STRICTNESS_ORDER.includes(changes.tellsStrictness.newValue)) {
-      current = changes.tellsStrictness.newValue;
-      check(current);
-    }
-  });
-  check(current);
+  setupLadder(
+    "tellsStrictness",
+    "tellsStrictness",
+    TELLS_STRICTNESS_ORDER,
+    store.tellsStrictness,
+    (level) => `Set the Dark Pattern Blocker to ${level[0].toUpperCase()}${level.slice(1)}`
+  );
 }
 
 // The Claim Ledger lives in the service worker (background/tells.js); this
@@ -3472,18 +3781,24 @@ function setupToxicSites(store) {
   const sites = TOXIC_SITES.map((s) => ({ ...s, el: document.getElementById(s.id) }));
   if (!sites.some((s) => s.el)) return;
 
-  const toggles = store.toxicSiteToggles || {};
+  const show = (toggles) => {
+    for (const s of sites) if (s.el) s.el.checked = !toggles || toggles[s.key] !== false; // absent = on
+  };
 
   for (const s of sites) {
     if (!s.el) continue;
-    s.el.checked = toggles[s.key] !== false; // absent = on
     s.el.addEventListener("change", async () => {
+      const on = s.el.checked;
       if (!(await SieveGuardian.gateToggleOff(s.el, `Turn off toxic-comment hiding on ${s.name}`))) return;
-      const cur = (await chrome.storage.local.get({ toxicSiteToggles: {} })).toxicSiteToggles || {};
-      cur[s.key] = s.el.checked;
-      chrome.storage.local.set({ toxicSiteToggles: cur });
+      await saveSwitch(s.el, on, () =>
+        updateStored("toxicSiteToggles", (toggles) => {
+          toggles[s.key] = on;
+        })
+      );
     });
   }
+  show(store.toxicSiteToggles);
+  followKey("toxicSiteToggles", show);
 }
 
 // ===========================================================================

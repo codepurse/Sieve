@@ -9,6 +9,28 @@ on:
   workflow_dispatch:
 
 jobs:
+  # The tests ran only on whoever remembered to run them. A job of its own, so a
+  # failure is named as one and the packages are still built to look at.
+  #
+  # Node 24, not the build's 20: "node --test" expands test/*-test.mjs itself
+  # from 21, and the search-results test needs the WebSocket built in from 22.
+  # That test drives the runner's own Chrome, and skips itself without one.
+  # Sieve Pro's own tests live in its private repository and do not run here.
+  test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Run the tests
+        shell: pwsh
+        run: npm test
+
   build:
     runs-on: windows-latest
 

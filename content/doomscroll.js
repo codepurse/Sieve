@@ -53,8 +53,8 @@
   let lastInputTs = 0;     // when the user last scrolled, typed or pointed here
   let lastTickTs = 0;      // when the clock last ran
 
-  let snoozeUntil = 0;     // wall-clock suppression (Snooze)
-  let overrideUntil = 0;   // wall-clock suppression (PIN-granted extra time)
+  let snoozeUntil = 0;     // wall-clock suppression (Snooze); stored, see startBreak
+  let overrideUntil = 0;   // wall-clock suppression (PIN-granted extra time); stored too
   let rearmMs = 0;         // after Dismiss: don't re-trigger until todayMs passes this
   let overlayShown = false;
   let tracking = false;
@@ -81,6 +81,10 @@
 
   function isSnoozed() {
     return snoozeUntil !== 0 && Date.now() < snoozeUntil;
+  }
+
+  function isUnlocked() {
+    return overrideUntil !== 0 && Date.now() < overrideUntil;
   }
 
   // Read the minutes from a stored daily entry. Supports the current object
@@ -115,6 +119,7 @@
       doomscrollEnabled: false,
       doomscrollSites: {},
       doomscrollStoppedDates: {},
+      doomscrollBreaks: {},
       doomscrollCountdown: DEFAULT_COUNTDOWN.enabled,
       doomscrollCountdownCorner: DEFAULT_COUNTDOWN.corner,
       doomscrollCountdownSize: DEFAULT_COUNTDOWN.size,
@@ -122,6 +127,7 @@
     moduleEnabled = stored.doomscrollEnabled;
     settings = { ...DEFAULT_SITE_SETTINGS, ...(stored.doomscrollSites[site.id] || {}) };
     stoppedToday = stored.doomscrollStoppedDates[site.id] === todayStr();
+    readBreak(stored.doomscrollBreaks);
     countdown = {
       enabled: stored.doomscrollCountdown !== false,
       corner: stored.doomscrollCountdownCorner,
@@ -219,7 +225,7 @@
   // --- limit check + trigger ---------------------------------------------
   function checkLimits() {
     if (overlayShown || !tracking || isSnoozed()) return;
-    if (overrideUntil !== 0 && Date.now() < overrideUntil) return; // PIN-granted time
+    if (isUnlocked()) return; // PIN-granted time
 
     const timeLimitMs = (settings.timeLimitMinutes || 0) * 60000;
     // After a Dismiss, rearmMs pushes the bar higher so we don't nag.
@@ -248,10 +254,10 @@
         // as critical even when the code is limited to the big changes.
         verifyPin: async (pin) => {
           const G = window.SieveGuardian;
-          if (!G) return false;
-          if (!(await G.verify(pin))) return false;
+          if (!G) throw new Error("guardian.js not loaded");
+          if (!(await G.verify(pin))) return G.refusal();
           if (typeof G.requireAccessCode !== "function") return true;
-          return G.requireAccessCode("Unlock 15 more minutes", { critical: true });
+          return (await G.requireAccessCode("Unlock 15 more minutes", { critical: true })) || "";
         },
         onGrantTime: handleGrantTime,
       });
@@ -266,12 +272,48 @@
     }
   }
 
+  // --- breaks: a snooze, or the 15 minutes a PIN unlocked -----------------
+  //
+  // Kept in storage per site, so the next page load and the site's other tabs
+  // honour it as well; without that, a PIN bought 15 minutes of one page.
+  //   doomscrollBreaks: { [siteId]: { kind: "snooze" | "unlock", until: <ms> } }
+
+  // A stored break lasts to its time and no longer. One that ends further off
+  // than its kind ever lasts (the clock has moved back since) is not honoured.
+  function readBreak(breaks) {
+    const { kind, until } = (breaks && breaks[site.id]) || {};
+    const left = until - Date.now();
+    const live = (ms) => (left > 0 && left <= ms ? until : 0);
+    snoozeUntil = kind === "snooze" ? live(SNOOZE_MS) : 0;
+    overrideUntil = kind === "unlock" ? live(GUARDIAN_GRANT_MS) : 0;
+  }
+
+  async function startBreak(kind, until) {
+    const { doomscrollBreaks } = await chrome.storage.local.get({ doomscrollBreaks: {} });
+    const next = { [site.id]: { kind, until } };
+    // The other sites' breaks stay; the ones that are over go.
+    for (const [id, b] of Object.entries(doomscrollBreaks)) {
+      if (id !== site.id && b && b.until > Date.now()) next[id] = b;
+    }
+    await chrome.storage.local.set({ doomscrollBreaks: next });
+  }
+
+  // A break started in another tab takes this tab's pause screen away too, once
+  // someone is looking at it: closing it lets the video play on, and that
+  // should not start in a tab nobody can see.
+  function followBreak() {
+    if (!overlayShown || document.hidden || !(isSnoozed() || isUnlocked())) return;
+    window.SievePause.hide();
+    overlayShown = false;
+  }
+
   // --- overlay button handlers -------------------------------------------
 
   // Snooze: a 5-minute wall-clock break. The daily total is NOT reset.
   function handleSnooze() {
     snoozeUntil = Date.now() + SNOOZE_MS;
     overlayShown = false;
+    startBreak("snooze", snoozeUntil);
   }
 
   // Dismiss: keep going, but don't nag again until noticeably more time passes.
@@ -286,6 +328,7 @@
   function handleGrantTime() {
     overrideUntil = Date.now() + GUARDIAN_GRANT_MS;
     overlayShown = false;
+    startBreak("unlock", overrideUntil);
   }
 
   // Stop for today: persist the choice and stop tracking until midnight.
@@ -390,6 +433,10 @@
       if (changes.guardianPinHash) {
         guardianMode = !!changes.guardianPinHash.newValue;
       }
+      if (changes.doomscrollBreaks) {
+        readBreak(changes.doomscrollBreaks.newValue);
+        followBreak();
+      }
       if (
         changes.doomscrollEnabled ||
         changes.doomscrollSites ||
@@ -408,8 +455,12 @@
     // not credited: the hidden tab's timer may not have run for a minute.
     window.addEventListener("pagehide", flushStats);
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) flushStats();
-      else lastInputTs = lastTickTs = Date.now();
+      if (document.hidden) {
+        flushStats();
+      } else {
+        lastInputTs = lastTickTs = Date.now();
+        followBreak();
+      }
     });
   }
 

@@ -43,6 +43,8 @@
 // buildTrackerRules().
 // ---------------------------------------------------------------------------
 
+import { applyBand } from "./dnr-bands.js";
+
 // Toggle key — opt-in, default OFF, in the same "ss…" namespace as the Safety
 // Shield toggles. The settings UI flips it; turning it OFF goes through the
 // Guardian PIN gate there (it weakens protection), turning it ON is free.
@@ -470,17 +472,8 @@ export function buildTrackerRules(
   return rules;
 }
 
-// Remove every dynamic rule we own in [start, end) and (re)add the given rules.
-// Local copy, same as the one in safety-shield.js — this module deliberately has
-// no cross-dependency on another blocker's internals.
-async function replaceDynamicRules(start, end, addRules) {
-  const existing = await chrome.declarativeNetRequest.getDynamicRules();
-  const removeRuleIds = existing.filter((r) => r.id >= start && r.id < end).map((r) => r.id);
-  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
-}
-
-// Every rule write is a read-modify-write, so two overlapping writes race and
-// Chrome rejects the loser on duplicate ids. This tier can get two at once
+// Every rule write reads the toggle and the allowlist and then writes, so of two
+// overlapping writes the older answer could land last. This tier can get two at once
 // easily — install fires while an allowlist edit lands. Its own chain, because
 // it owns a band no other module touches. (Same guard safety-shield.js and
 // service-worker.js each keep for their own ranges.)
@@ -496,41 +489,42 @@ function enqueueRuleWrite(label, fn) {
 // is off we add nothing, which removes any rules we previously installed — and
 // we skip loading the 1 MB list entirely, so a user who never enables this pays
 // nothing for it.
-export async function applyAdTrackerRules(name) {
+export async function applyAdTrackerRules(name, { keep = false } = {}) {
   const spec = AD_TRACKER_GROUPS[name];
   if (!spec) throw new Error("Unknown ad/tracker group: " + name);
-  return enqueueRuleWrite(name, async () => {
-    let addRules = [];
-    if (await isAdTrackerEnabled(name)) {
-      const { allowlist } = await chrome.storage.local.get({ allowlist: [] });
-      const domains = await loadTrackerDomains(name);
-      addRules = buildTrackerRules(
-        domains,
-        [...new Set([...ALWAYS_SPARED_INITIATORS, ...allowlistInitiators(allowlist)])],
-        spec.idStart,
-        spec.category
-      );
-    }
-    await replaceDynamicRules(spec.idStart, spec.idEnd, addRules);
-  });
+  return enqueueRuleWrite(name, async () =>
+    applyBand(spec.idStart, {
+      enabled: await isAdTrackerEnabled(name),
+      keep, // see applyBand in dnr-bands.js
+      build: async () => {
+        const { allowlist } = await chrome.storage.local.get({ allowlist: [] });
+        return buildTrackerRules(
+          await loadTrackerDomains(name),
+          [...new Set([...ALWAYS_SPARED_INITIATORS, ...allowlistInitiators(allowlist)])],
+          spec.idStart,
+          spec.category
+        );
+      },
+    })
+  );
 }
 
 // Reconcile both groups (install, startup).
-export async function applyAllAdTrackerRules() {
+export async function applyAllAdTrackerRules(options) {
   for (const name of Object.keys(AD_TRACKER_GROUPS)) {
-    await applyAdTrackerRules(name);
+    await applyAdTrackerRules(name, options);
   }
 }
 
-// Reconcile on install/update and on browser startup so the live rules always
-// match the saved toggle (and pick up a refreshed data/tracker-domains.json
-// shipped by a new version). SEPARATE listeners — Chrome allows many, and these
+// Rebuild on install/update, which picks up a refreshed data/tracker-domains.json
+// shipped by a new version. On browser startup, only put right a mismatch between
+// the live rules and the saved toggle. SEPARATE listeners — Chrome allows many, and these
 // touch nothing the other modules registered.
 chrome.runtime.onInstalled.addListener(() => {
   applyAllAdTrackerRules();
 });
 chrome.runtime.onStartup.addListener(() => {
-  applyAllAdTrackerRules();
+  applyAllAdTrackerRules({ keep: true });
 });
 
 // React to the toggle, and to allowlist edits — the allowlist is baked into this

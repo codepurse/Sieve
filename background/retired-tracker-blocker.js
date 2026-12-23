@@ -21,6 +21,8 @@
 // on a profile that never had trackers on. Once no profile can still carry
 // 1.5.0's state, this file can go too.
 
+import { replaceBand } from "./dnr-bands.js";
+
 const RULE_ID_START = 180000;
 const RULE_ID_END = 190000; // exclusive: 190000 is the ad networks' first id
 
@@ -31,12 +33,9 @@ const STATS_KEY = "sieveStats";
 const STATS_CATEGORIES = ["adTrackers"];
 
 async function removeRules() {
-  // Removing an id that is not there is allowed, so the whole band is named
-  // rather than fetched: getDynamicRules() would drag every other band's rules,
-  // the gambling list among them, across the process boundary to find out.
-  const removeRuleIds = [];
-  for (let id = RULE_ID_START; id < RULE_ID_END; id++) removeRuleIds.push(id);
-  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds });
+  // Writes only if the band holds rules. An unconditional write used to rewrite
+  // every other tier's rules, the gambling list among them, on every update.
+  await replaceBand(RULE_ID_START, []);
 }
 
 async function removeStats() {

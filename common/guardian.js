@@ -12,11 +12,23 @@
 (() => {
   "use strict";
 
+  // The service worker loads this too, to check a PIN for a page that cannot
+  // (see verify), and a worker has no window.
+  const root = typeof window !== "undefined" ? window : self;
+
   // Define the API once (content scripts of one extension share a world).
-  if (window.SieveGuardian) return;
+  if (root.SieveGuardian) return;
 
   const SALT_KEY = "guardianSalt";
   const HASH_KEY = "guardianPinHash";
+  const TRIES_KEY = "guardianTries"; // { failures, lockedUntil }, only after a wrong PIN
+
+  // Wrong PINs before entry locks, and how long: 5 minutes, then 10, and 15
+  // from then on. The Seal's shape (common/seal.js) with a lower ceiling: this
+  // slows guessing down, and must not keep the PIN's owner out for an evening.
+  const TRIES = 5;
+  const LOCK_MS = 5 * 60 * 1000;
+  const MAX_LOCK_MS = 15 * 60 * 1000;
 
   function toHex(buffer) {
     return [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -58,20 +70,88 @@
     return typeof pin === "string" ? pin.trim() : String(pin == null ? "" : pin).trim();
   }
 
-  // Set or change the PIN.
-  async function setPin(pin) {
-    const salt = randomHex(16);
-    const hash = await hashPin(normalize(pin), salt);
-    await chrome.storage.local.set({ [SALT_KEY]: salt, [HASH_KEY]: hash });
+  // --- wrong PINs -----------------------------------------------------------
+
+  // How long the lock lasts after `failures` wrong PINs, or 0 when it does not
+  // lock yet.
+  function lockFor(failures) {
+    if (failures === 0 || failures % TRIES !== 0) return 0;
+    return Math.min(LOCK_MS * (failures / TRIES), MAX_LOCK_MS);
   }
 
+  // A lock that ends further off than any lock lasts was left by a clock that
+  // has since moved back; it reads as no lock rather than a longer one.
+  function readTries(raw, now) {
+    const failures = raw && Number.isFinite(raw.failures) && raw.failures > 0 ? Math.floor(raw.failures) : 0;
+    const until = raw && Number.isFinite(raw.lockedUntil) ? raw.lockedUntil : 0;
+    return { failures, lockedUntil: until > now && until - now <= MAX_LOCK_MS ? until : 0 };
+  }
+
+  // When PINs are taken again after too many wrong ones, or 0 when they are now.
+  async function lockedUntil(now = Date.now()) {
+    const stored = await chrome.storage.local.get(TRIES_KEY);
+    return readTries(stored[TRIES_KEY], now).lockedUntil;
+  }
+
+  // What to tell someone whose PIN verify() just refused.
+  async function refusal() {
+    const now = Date.now();
+    const until = await lockedUntil(now);
+    if (!until) return "Incorrect PIN.";
+    const minutes = Math.max(1, Math.ceil((until - now) / 60000));
+    return `Too many wrong PINs. Try again in ${minutes} min${minutes === 1 ? "" : "s"}.`;
+  }
+
+  // --- the PIN --------------------------------------------------------------
+
+  // Set the PIN, or change it, which takes the current one: without that,
+  // anyone could write a PIN of their own over the lock. Resolves true when it
+  // was stored; false for an empty PIN, or when `current` does not verify.
+  async function setPin(pin, current) {
+    const next = normalize(pin);
+    if (!next || !(await verify(current))) return false;
+    const salt = randomHex(16);
+    const hash = await hashPin(next, salt);
+    await chrome.storage.local.set({ [SALT_KEY]: salt, [HASH_KEY]: hash });
+    return true;
+  }
+
+  // PINs are checked one at a time. Each check reads the count of wrong ones
+  // and writes it back; two at once would both read the same count.
+  let checking = Promise.resolve();
+
   // Check a PIN. Returns true when NO PIN is set (Personal mode = always allowed).
+  // While entry is locked every PIN is refused, the right one included; see
+  // refusal() for what to say.
+  //
+  // A page on plain http has no crypto.subtle, so there the service worker
+  // checks the PIN. No answer from it throws, rather than reading as a wrong PIN.
   async function verify(pin) {
-    const stored = await chrome.storage.local.get([SALT_KEY, HASH_KEY]);
+    if (!crypto.subtle) {
+      const reply = await chrome.runtime.sendMessage({ type: "SIEVE_VERIFY_PIN", pin: normalize(pin) });
+      if (!reply || typeof reply.ok !== "boolean") throw new Error("the PIN could not be checked");
+      return reply.ok;
+    }
+    const run = checking.then(() => check(normalize(pin), Date.now()));
+    checking = run.catch(() => {});
+    return run;
+  }
+
+  async function check(pin, now) {
+    const stored = await chrome.storage.local.get([SALT_KEY, HASH_KEY, TRIES_KEY]);
     if (!stored[HASH_KEY]) return true;
-    if (!stored[SALT_KEY]) return false;
-    const hash = await hashPin(normalize(pin), stored[SALT_KEY]);
-    return hash === stored[HASH_KEY];
+    // An empty box is not a guess.
+    if (!stored[SALT_KEY] || !pin) return false;
+    const tries = readTries(stored[TRIES_KEY], now);
+    if (tries.lockedUntil) return false;
+    if ((await hashPin(pin, stored[SALT_KEY])) === stored[HASH_KEY]) {
+      if (stored[TRIES_KEY]) await chrome.storage.local.remove(TRIES_KEY);
+      return true;
+    }
+    const failures = tries.failures + 1;
+    const lock = lockFor(failures);
+    await chrome.storage.local.set({ [TRIES_KEY]: { failures, lockedUntil: lock ? now + lock : 0 } });
+    return false;
   }
 
   // Remove the PIN (turn off Guardian mode). Requires the current PIN.
@@ -81,5 +161,5 @@
     return true;
   }
 
-  window.SieveGuardian = { isEnabled, setPin, verify, clearPin };
+  root.SieveGuardian = { isEnabled, setPin, verify, clearPin, lockedUntil, refusal };
 })();
